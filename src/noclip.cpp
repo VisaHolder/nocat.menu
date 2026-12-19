@@ -6,6 +6,7 @@
 // ourselves (so the game can't pull it back). If something else moves it (a teleport, a bookmark), noclip
 // carries on from there. You stay invincible until you land after switching it off, so a high exit can't kill you.
 #include "kerosene.h"
+namespace nocat::extrasn2 { bool flyingUfo(); void leaveUfo(); }
 
 namespace noclip {
 namespace {
@@ -97,6 +98,7 @@ void letGo() {
 }
 
 void start() {
+    if (nocat::extrasn2::flyingUfo()) nocat::extrasn2::leaveUfo();  // its helicopter is hidden: not one to fly about with
     Ped me = game::me();
     if (!me.valid()) return;
     loadPrefs();

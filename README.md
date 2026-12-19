@@ -43,6 +43,7 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 ### Only in nocat
 
 - **Portal Gun:** the game's own secret portal, one blue and one purple. Floors, walls and ceilings, and you keep your speed
+- **Fly a UFO:** the alien ship from the game's own mission, with flashing lights and a beam that lifts cars and people
 - **Easter Eggs:** teleports to over 150 secrets, with a hint and the chapter you need
 - **Malibu Club:** walk into the hidden 2002 club without doing the puzzle
 - **Replay & Ghost:** rewind, replay your last seconds, race your own best lap
@@ -50,6 +51,7 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 - **Radio on foot:** the game's stations through earbuds, with the car's controls
 - **Neons:** real underglow and wheel lights in any colour, RGB, disco and police modes
 
+<p align="center"><img src="docs/pics/ufo.png" alt="The UFO by night, from below" width="80%"></p>
 <p align="center"><img src="docs/pics/portal-gun.png" alt="Two portals from the Portal Gun" width="80%"></p>
 
 ### Player
@@ -84,7 +86,7 @@ police chases, convoys, ramps and stunts
 <p align="center"><img src="docs/pics/fun.png" alt="Flamethrower, lightning gun, abduction beam and SWAT helicopter" width="100%"></p>
 
 ### Visuals and camera
-Night vision, over 90 screen effects, ESP for people, cars and loot, crosshair, info panel, free camera, clean recording, slow motion, no AFK camera
+Night vision, over 90 screen effects, ESP for people, cars and loot, crosshair, info panel, field of view, free camera, clean recording, slow motion, no AFK camera
 
 ### Builder
 Place, turn and attach objects, cars and people from a free camera. 4,800 objects
@@ -113,8 +115,8 @@ Then run `build.bat`. The result is in `build/release`.
 
 [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit and [contributors](licenses/Kerosene-CREDITS.md) (MIT), which
 most of this stands on · [ViceHook](https://github.com/0x000NULL/vicehook) by Ethan Aldrich (MIT) ·
-[VISE](https://github.com/letilav0/VISE) by letilav0, [Riptide](https://github.com/Dev-gu/Riptide) by Dev-gu and
-[Buzzacaro Menu](https://github.com/Buzzacar0/loucuras) by Buzzacar0 (MIT) · GTA VI NativeDB from
+[VISE](https://github.com/letilav0/VISE) by letilav0, [Riptide](https://github.com/Dev-gu/Riptide) by Dev-gu,
+[gta6-fov-wheel](https://github.com/ChuangHoward902/gta6-fov-wheel) by ChuangHoward902 and [Buzzacaro Menu](https://github.com/Buzzacar0/loucuras) by Buzzacar0 (MIT) · GTA VI NativeDB from
 [ScriptHook VI](https://github.com/modpapi/scripthook-vi) (CC BY 4.0) · places by [gtadb.org](https://map.gtadb.org) (CC BY 4.0) ·
 easter egg places looked up on [Leonidapedia](https://leonidapedia.wiki), gta.wiki and Dexerto · Body Shape research by KLVS, Z-ROX and
 [Modmee](https://github.com/Modmee/modmee-character-editor) · [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs) and

@@ -770,7 +770,7 @@ static int buildAll() {
     // 0.13.1: what powers Kerosene (libraries, data, research), not who helped: contributors and issue reporters are in
     // docs/CREDITS.md and the changelog.
     ui::get(about)
-        .info("nocat.menu", "Built on Kerosene by ACDevkit and contributors (github.com/ACDevkit/Kerosene) and the ViceHook SDK.", [] { return std::string("v0.1"); })
+        .info("nocat.menu", "Built on Kerosene by ACDevkit and contributors (github.com/ACDevkit/Kerosene) and the ViceHook SDK.", [] { return std::string("v0.2"); })
         .info("Target", "", [] { return std::string(KEROSENE_GAME_BUILD_STR); })
         .info("ViceHook", "Script hook, overlay and spawn calls: github.com/0x000NULL/vicehook (MIT).")
         .info("GTA VI NativeDB", "Native names and signatures: ScriptHook VI's NativeDB (CC BY 4.0), github.com/modpapi/scripthook-vi.")

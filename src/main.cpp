@@ -10,6 +10,7 @@ namespace nocat::extrasn { int buildVisionMenu(); int buildRadioMenu(); void tic
 namespace nocat::extrasu { int buildReplayMenu(); int buildRoadMenu(); int buildTrickMenu(); int buildPresetMenu(); void tick(double now); }
 namespace nocat::extrasm { int buildDrivingMenu(); int buildShowMenu(); int buildMoveMenu(); int buildCrowdMenu(); int buildTimeMenu(); void tick(double now); }
 namespace nocat::extrasp { int buildPlayerMenu(); int buildWeaponMenu(); void tick(double now); }
+namespace nocat::camfov { void rows(ui::Menu& m); void tick(double now); void shutdown(); }
 namespace nocat { extern bool g_noIdleCam; void idleCamTick(double now); }
 #include "drivetrain.h"
 
@@ -161,6 +162,7 @@ void buildMenus() {
         .link("Item Spawner", items::buildMenu(), "Put any item in your inventory: STAKS cards, treasures, "
               "magazines, story items, food, tools and more. Missing Only shows what you missed.")
         .markNew("0.13.0");
+    nocat::camfov::rows(ui::get(creator));
     ui::get(creator)
         .toggle("No AFK Camera", &nocat::g_noIdleCam, "Stops the slow cinematic view the game switches to when you don't touch anything for a while.")
         .toggle("Clean Recording Mode", &ui::settings.cleanMode,
@@ -298,6 +300,7 @@ void uiMain() {
                     util::notify("This ViceHook.dll can't reload on a pad combo: install Kerosene 0.11.0's ViceHook.dll (update.bat)");
             }
             PERF("afk camera", nocat::idleCamTick(now));
+            PERF("camera fov", nocat::camfov::tick(now));
             PERF("input::tick", input::tick(now));        // 0.13.5: addons' input and hotkeys (addon API 1.3), after the menu
             PERF("keybinds::tick", keybinds::tick(now));  // Key Bindings (0.11.0): after the menu, which had this frame's keys first
             PERF("search::tick", search::tick(now));        // Search All and Favorites' hotkeys (0.13.0)
@@ -389,6 +392,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         ui::shutdownInput();      // the same for the text boxes' key-message guard (0.13.0)
         weatherfix::shutdown();   // Fix Game Weather's three bytes back as the game has them (0.13.0)
         weather::shutdown();      // the game's own snow cover look and snow level back (0.13.0)
+        nocat::camfov::shutdown();  // the game's own view back (no natives)
         firstperson::shutdown();  // puts the game's camera call and view request back (no natives)
         wmods::shutdown();        // No Spread / No Recoil (Gamen0ut's #242): the game's values back (no natives)
         vpreview::shutdown();     // the vehicle pictures' thread stops (no natives)

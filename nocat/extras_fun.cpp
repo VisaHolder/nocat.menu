@@ -1,5 +1,5 @@
 // nocat.menu, (c) 2026 nocat.menu. Use, change and share it with visible credit: see LICENSE.
-// More Fun and More Vision: pets, three guns, chaos, a flying saucer, Hulk, a tsunami, helpers that come to you; night and heat vision,
+// More Fun and More Vision: pets, three guns, chaos, a flying saucer, Hulk, a tsunami, helpers that come to you; night vision,
 // the game's screen effects, loot through walls. Everything a switch here makes or changes is remembered and put back or removed when it
 // goes off, when you change character, when you die, or by off(). Arguments marked GUESS want a look in game.
 //
@@ -413,11 +413,8 @@ void lookOn(int i) {
 // ---- night vision. The game's own switch (3C248E0) starts effect BA6F5E18 and nothing else. Where the game has no such effect, or says it
 // isn't on a second later, the picture is brightened here (ViceHook's time cycle) with a green tint: seen working in game. (ViceHook uses the look
 // EquipmentNightVision; a picture of ours with Night Vision on was one flat green, so that stays in the lab's scan until it's seen right.) ----
-// ---- heat vision. The game's own switch (3C236B0) starts effect 26B87DAC and sets a byte its drawing code reads. With the effect loaded the
-// whole picture is black, people too (seen in game; measured under our thin tint it's 0,0,0), so it isn't used. Instead: the game's picture darker,
-// without colour and colder, and people and animals as warm bodies, joint by joint, through walls ----
 struct Vision { bool on = false, chaos = false, set = false, asked = false; double at = 0; };
-Vision g_night, g_heat;
+Vision g_night;
 float g_nightBright = 3.f, g_exposure = 0.f;
 bool g_nightOwn = false;
 constexpr uint32_t kNightFx = 0xBA6F5E18u, kHeatFx = 0x26B87DACu;
@@ -461,77 +458,9 @@ void nightTick(double now) {
     }
 }
 struct Limb { const char *a, *b; float upA, upB, wide; int tagA, tagB; };
-std::vector<Entity> g_warm;
-double g_warmNext = 0;
-void warmBodies(double now) {
-    if (ui::hidden()) return;
-    const Vector3 c = game::coords(game::me());
-    if (now >= g_warmNext) {
-        g_warmNext = now + 0.3;
-        static Entity all[1024];
-        std::vector<std::pair<float, Entity>> f;
-        const int n = std::clamp(nocatAll(0, all, 1024), 0, 1024);
-        for (int i = 0; i < n; ++i) {
-            if (!alive(all[i]) || !nocat::loaded(toHandle(all[i]))) continue;
-            const float d = game::dist(game::coords(all[i]), c);
-            if (d < 120.f) f.push_back({d, all[i]});
-        }
-        std::sort(f.begin(), f.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        g_warm.clear();
-        for (size_t i = 0; i < f.size() && i < 24; ++i) g_warm.push_back(f[i].second);
-    }
-    static Limb s_limbs[] = {  // the joints Aimbot uses, and how wide the part between them is in metres
-        {"skel_pelvis", "skel_spine3", 0.02f, 0.30f, 0.34f, 0, 0}, {"skel_spine3", "skel_neck0", 0.30f, 0.50f, 0.36f, 0, 0}, {"skel_neck0", "skel_head", 0.50f, 0.66f, 0.20f, 0, 0},
-        {"skel_l_upperarm", "skel_l_forearm", 0.30f, 0.10f, 0.12f, 0, 0}, {"skel_r_upperarm", "skel_r_forearm", 0.30f, 0.10f, 0.12f, 0, 0},
-        {"skel_l_forearm", "skel_l_hand", 0.10f, -0.05f, 0.09f, 0, 0}, {"skel_r_forearm", "skel_r_hand", 0.10f, -0.05f, 0.09f, 0, 0},
-        {"skel_l_thigh", "skel_l_calf", -0.10f, -0.50f, 0.17f, 0, 0}, {"skel_r_thigh", "skel_r_calf", -0.10f, -0.50f, 0.17f, 0, 0},
-        {"skel_l_calf", "skel_l_foot", -0.50f, -0.90f, 0.12f, 0, 0}, {"skel_r_calf", "skel_r_foot", -0.50f, -0.90f, 0.12f, 0, 0}};
-    static const struct { float wide; uint32_t colour; } kWarm[] = {{1.5f, 0x7A1FA23C}, {1.15f, 0xF0442C5A}, {0.8f, 0xFF9A2A78}, {0.4f, 0xFFE9A0A0}};  // cool edge, hot middle
-    for (const Entity& p : g_warm) {
-        if (!game::exists(p)) continue;
-        const engine::Handle h = toHandle(p);
-        const engine::Vec3 o = engine::entity::position(h);
-        float x, y, x2, y2;
-        if (!game::worldToScreen(vec(o.x, o.y, o.z + 0.5f), &x, &y) || !game::worldToScreen(vec(o.x, o.y, o.z - 0.5f), &x2, &y2)) continue;
-        const float metre = std::fabs(y2 - y) * 1080.f;  // pixels on a 1080p screen
-        if (metre < 2.f) continue;
-        struct Bar { float x1, y1, x2, y2, wide; } parts[12];
-        int n = 0;
-        for (Limb& l : s_limbs) {
-            if (!l.tagA) l.tagA = int(util::joaat(l.a)), l.tagB = int(util::joaat(l.b));
-            engine::Vec3 a, b;
-            const bool hasA = nocat::bone(h, l.tagA, o, &a), hasB = nocat::bone(h, l.tagB, o, &b);
-            if (!hasA && !hasB) continue;
-            if (!hasA) a = b;
-            if (!hasB) b = a;
-            if (&l == &s_limbs[2]) b = engine::Vec3{b.x + (b.x - a.x) * 0.5f, b.y + (b.y - a.y) * 0.5f, b.z + (b.z - a.z) * 0.5f};  // the top of the head
-            Bar q{};
-            if (game::worldToScreen(toVector3(a), &q.x1, &q.y1) && game::worldToScreen(toVector3(b), &q.x2, &q.y2)) { q.wide = l.wide; parts[n++] = q; }
-        }
-        if (!n) {  // an animal: one warm shape along its back
-            Bar q{};
-            if (game::worldToScreen(game::offset(p, 0.f, 0.45f, 0.f), &q.x1, &q.y1) && game::worldToScreen(game::offset(p, 0.f, -0.45f, 0.f), &q.x2, &q.y2)) { q.wide = 0.35f; parts[n++] = q; }
-        }
-        for (const auto& w : kWarm) for (int i = 0; i < n; ++i) line(parts[i].x1, parts[i].y1, parts[i].x2, parts[i].y2, std::max(1.f, parts[i].wide * w.wide * metre), w.colour);
-    }
-}
-void heatTick(double now) {
-    const bool want = g_heat.on || g_heat.chaos;
-    if (want && !g_heat.set) {
-        g_heat.set = true;
-        for (const char* id : {"PhotoMode_VibrancyMin", "PhotoMode_ColorTempMin"}) if (const int i = effectNo(id); i >= 0) fxStart(i, kHeatPart);
-    } else if (!want && g_heat.set) {
-        g_heat.set = false;
-        fxStop(-1, kHeatPart);
-    }
-    if (!g_heat.set) return;
-    if (!ui::hidden()) ui::rect(0.f, 0.f, 1.f, 1.f, 0x14308C30);  // a thin cold tint: the street stays visible
-    warmBodies(now);
-}
 void visionTick(double now) {
     if (g_night.on || g_night.chaos || g_night.asked) nightTick(now);
-    if (g_heat.on || g_heat.chaos || g_heat.set) heatTick(now);
-    expose(g_nightOwn ? g_nightBright : g_heat.set ? -1.f : 0.f);
+    expose(g_nightOwn ? g_nightBright : 0.f);
     if (g_nightOwn && !ui::hidden()) ui::rect(0.f, 0.f, 1.f, 1.f, 0x18FF4A22);
 }
 
@@ -1091,55 +1020,16 @@ std::string bodyNow(const Ped& me) {  // for the tests' plots
 }
 
 bool g_hulk = false;
-// ---- the flying saucer: a hull on an unseen helicopter, put where it flies to every frame (as Noclip moves a car: frozen, so nothing pulls at it) ----
-// Hiding a helicopter hides what hangs on it too, so those are shown again each time (seen in game). The hull: the one called int_ufo_exterior_shell
-// belongs to the saucer's own interior, which is asked for first. Without it there's the stand-in, 14 m wide and flat black whatever light falls on it,
-// so that one gets a glowing dome, light rings and an electric rim.
-struct Ufo { bool on = false, making = false, plain = false; Vehicle v; std::vector<Object> parts; Ped you; double out = 0, hide = 0, beam = 0, last = 0; Vector3 at{}, go{}; float face = 0; } g_ufo;
-int g_ufoAsk = 0, g_ufoCam = -1, g_ufoRoom = 0;
-float g_ufoSpeed = 40.f;
-std::vector<uint64_t> g_ufoMaps;  // the map parts switched on here
-constexpr int kRim = 14;
-Glow g_rim[kRim + 1];
-constexpr uint64_t kMapOn = 0x85651925A68983A5ull, kMapIs = 0xEF42C48328864646ull, kMapOff = 0x4BFEB469A5C1A308ull, kRoomNamed = 0xABBC7BD3B2060572ull, kRoomAt = 0xA3B96F8F322C9361ull,
-                   kRoomPin = 0x4097FE9742C2CC15ull, kRoomUnpin = 0x7EB09FAAF802E5F4ull, kRoomReady = 0x2BA240376BEA9F2Dull;
-void ufoRoomOff() {
-    if (g_ufoRoom) vh::invoke<void>(kRoomUnpin, g_ufoRoom);
-    g_ufoRoom = 0;
-    for (uint64_t k : g_ufoMaps) vh::invoke<void>(kMapOff, k);
-    g_ufoMaps.clear();
-}
-// The saucer's interior, so its hull can be had. Worker fiber; once a game if it fails, as it waits. Its names and place: Buzzacaro's lugares-secretos (MIT).
-bool ufoRoomOn() {
-    const uint64_t shell = util::modelKey("int_ufo_exterior_shell");
-    if (game::modelValid(shell)) return true;
-    static bool s_failed = false;
-    if (s_failed) return false;
-    s_failed = true;
-    for (uint64_t n : {kMapOn, kMapIs, kMapOff, kRoomPin, kRoomUnpin, kRoomReady})
-        if (!game::nativeOk(n)) { util::log("ufo: native %016llX is missing", (unsigned long long)n); return false; }
-    for (const char* n : {"int_ufo_1_gfa_bespoke", "int_ufo_1_gfa_bespoke_milo_", "int_ufo_1", "int_ufo_1_milo_"}) {
-        const uint64_t k = util::modelKey(n);
-        const bool was = yes(vh::invoke<BOOL>(kMapIs, k));
-        if (!was) { vh::invoke<void>(kMapOn, k); g_ufoMaps.push_back(k); }
-        WAIT(50);
-        util::log("ufo: map part %s: was %s, now %s", n, was ? "on" : "off", yes(vh::invoke<BOOL>(kMapIs, k)) ? "on" : "off");
-    }
-    const double from = util::now();
-    bool ready = false;
-    while (util::now() - from < 5.0 && !game::modelValid(shell) && !ready) {
-        if (!g_ufoRoom && game::nativeOk(kRoomNamed)) g_ufoRoom = vh::invoke<int>(kRoomNamed, util::modelKey("int_ufo_1"));
-        if (!g_ufoRoom && game::nativeOk(kRoomAt)) g_ufoRoom = vh::invoke<int>(kRoomAt, vec(-5029.4f, -2429.4f, 159.1f));
-        if (g_ufoRoom) { vh::invoke<void>(kRoomPin, g_ufoRoom); ready = yes(vh::invoke<BOOL>(kRoomReady, g_ufoRoom)); }
-        WAIT(100);
-    }
-    for (int i = 0; i < 10 && !game::modelValid(shell); ++i) WAIT(100);
-    const bool ok = game::modelValid(shell);
-    util::log("ufo: interior %08X %s after %.1f s, the hull's model is %s", unsigned(g_ufoRoom), ready ? "loaded" : "not loaded", util::now() - from, ok ? "there" : "not there");
-    if (ok) s_failed = false;
-    else ufoRoomOff();
-    return ok;
-}
+// ---- the flying saucer: the game's own ship (ufo_ship_mission_proxy, the one in its alien cutscene) hung on a helicopter that the game flies as any other ----
+// Hung on, so it can't trail behind. The helicopter is see-through rather than hidden: hiding it hides what hangs on it. The light show
+// changes the colour of its own lamps. By day the ship is its twin with the lamps turned up, or it would be flat black: the game only shows it by night.
+struct UfoPart { Object o; int kind = 0; bool on = true, strong = false; };  // 0: the ship, 1: its twin for daytime, 3: the dome, 10 and up: the balls round the rim
+struct Ufo { bool on = false, making = false; Vehicle v; std::vector<UfoPart> parts; Ped you; double out = 0, beam = 0, flash = 0, burst = 0, beat = 0; int lit = 2, step = 0, lamps = -1, colour = -1; } g_ufo;
+bool g_ufoShow = true, g_ufoExtra = true;
+const float g_ufoLamps[4] = {40.f, 400.f, 1500.f, 4000.f};  // GUESS: how strong its lamps go
+int g_ufoAsk = 0;
+Ped g_shown;  // whoever just got out: the game hides them with the helicopter for a moment longer
+double g_shownUntil = 0;
 std::vector<Entity> g_trash;  // what has to go, asked again until it has
 double g_trashNext = 0;
 bool inUfo() { return g_ufo.on; }
@@ -1160,57 +1050,77 @@ void trashTick(double now) {
         ++i;
     }
 }
-void ufoCamClose() {
-    if (g_ufoCam < 0) return;
-    CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
-    CAM::SET_CAM_ACTIVE(g_ufoCam, FALSE);
-    CAM::DESTROY_CAM(g_ufoCam, FALSE);
-    g_ufoCam = -1;
-}
-void ufoCamOpen() {  // as the Replay Camera's
-    if (!game::nativeOk(0x15B993B9A8320786ull)) return;
-    util::Ini ini;
-    ini.load(util::dataDir() + L"settings.ini");
-    uint32_t h = uint32_t(strtoul(ini.get("freecam_cam_hash", "0").c_str(), nullptr, 0));
-    if (!h) h = util::joaat("DEFAULT_SCRIPTED_CAMERA");
-    g_ufoCam = CAM::CREATE_CAMERA(h, FALSE);
-    if (g_ufoCam < 0) return;
-    CAM::SET_CAM_COORD(g_ufoCam, CAM::GET_GAMEPLAY_CAM_COORD(), FALSE);
-    CAM::SET_CAM_ROT(g_ufoCam, CAM::GET_GAMEPLAY_CAM_ROT(2), 2, FALSE);
-    CAM::SET_CAM_FOV(g_ufoCam, 55.f);
-    CAM::SET_CAM_ACTIVE(g_ufoCam, TRUE);
-    CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
-}
-void ufoShow(const Ufo& u) {
-    ENTITY::SET_ENTITY_VISIBLE(u.v, FALSE);
-    for (const Object& o : u.parts) if (game::exists(o)) ENTITY::SET_ENTITY_VISIBLE(o, TRUE);
+constexpr uint64_t kLampsOn = 0xE2F865451423ED79ull, kLampsStrong = 0x53A80D1BF83F0785ull;
+void ufoPlace(Ufo& u, double now) {  // every frame: the helicopter see-through, whatever the game does with it
+    ENTITY::SET_ENTITY_ALPHA(u.v, 0, FALSE);
+    if (game::exists(u.you)) ENTITY::SET_ENTITY_VISIBLE(u.you, FALSE);
+    if (now < u.flash) return;
+    // bursts of flashing with calmer seconds between them
+    if (now > u.burst + 5.0) u.burst = now;
+    const bool wild = g_ufoShow && now < u.burst + 2.2;
+    u.flash = now + (wild ? 0.07 : 0.12);
+    if (wild || now > u.beat) { u.beat = now + 0.45; u.lit = !g_ufoShow ? 2 : wild ? rand() % 4 : 1 + rand() % 2; }
+    ++u.step;
+    const int hour = CLOCK::GET_CLOCK_HOURS();
+    const bool day = hour >= 6 && hour < 20;
+    const bool twin = std::any_of(u.parts.begin(), u.parts.end(), [](const UfoPart& p) { return p.kind == 1 && game::exists(p.o); });
+    const int ship = day && twin ? 1 : 0;
+    for (int pass = 0; pass < 2; ++pass)  // the new one shown first, so there's always one
+        for (UfoPart& p : u.parts) if (p.kind < 3 && (p.kind == ship) == (pass == 0) && p.on != (p.kind == ship) && game::exists(p.o)) { p.on = p.kind == ship; ENTITY::SET_ENTITY_VISIBLE(p.o, p.on); }
+    static const int kColours[][3] = {{200, 225, 255}, {0, 0, 0}, {40, 110, 255}, {255, 30, 20}, {60, 255, 120}, {255, 255, 255}};
+    const int colour = wild ? rand() % 6 : 0;
+    if (g_ufoShow && colour != u.colour) {  // off from the start: never touched, as in the mission
+        u.colour = colour;
+        const int* c = kColours[colour];
+        for (const UfoPart& p : u.parts) if (p.kind < 2 && game::exists(p.o)) GRAPHICS::_SET_LIGHTS_COLOR_FOR_ENTITY(p.o, c[0], c[1], c[2]);
+    }
+    for (UfoPart& p : u.parts) {
+        bool on = true;
+        if (p.kind < 3) {
+            if (p.kind == 1 && day && u.lamps != u.lit && game::nativeOk(kLampsStrong) && game::exists(p.o)) { vh::invoke<void>(kLampsStrong, p.o, g_ufoLamps[u.lit]); u.lamps = u.lit; }
+            continue;
+        }
+        if (p.strong != day && (day || p.strong) && game::nativeOk(kLampsStrong) && game::exists(p.o)) { p.strong = day; vh::invoke<void>(kLampsStrong, p.o, day ? 4000.f : 60.f); }  // or they're dark by day
+        if (p.kind == 3) on = g_ufoExtra;
+        else if (p.kind >= 10) on = g_ufoExtra && (!g_ufoShow || (wild ? rand() % 2 == 0 : (p.kind - 10 + u.step) % 4 != 0));  // a gap that runs round the rim
+        if (on == p.on || !game::exists(p.o)) continue;
+        p.on = on;
+        ENTITY::SET_ENTITY_VISIBLE(p.o, on);
+    }
 }
 void ufoParts(Ufo& u) {
-    for (const Object& o : u.parts) if (game::exists(o)) { ENTITY::DETACH_ENTITY(o, FALSE, FALSE); trash(o); }
+    for (const UfoPart& p : u.parts) if (game::exists(p.o)) { ENTITY::DETACH_ENTITY(p.o, FALSE, FALSE); trash(p.o); }
     u.parts.clear();
     trash(u.v);
+}
+void showAgain(const Ped& you) {
+    ENTITY::SET_ENTITY_VISIBLE(you, you == game::me() && player::state().invisible ? FALSE : TRUE);
+    ENTITY::RESET_ENTITY_ALPHA(you);
 }
 void ufoOff() {
     ++g_ufoAsk;
     if (!g_ufo.on) return;
     g_ufo.on = false;
-    ufoCamClose();
     const Ped you = g_ufo.you;
     if (game::exists(you)) {
         const bool inIt = game::exists(g_ufo.v) && PED::GET_VEHICLE_PED_IS_USING(you, FALSE) == g_ufo.v;
         const Vector3 c = game::coords(game::exists(g_ufo.v) ? g_ufo.v : you);
         if (inIt) TASK::CLEAR_PED_TASKS_IMMEDIATELY(you, FALSE, FALSE);
         float z = 0;
-        if ((inIt || yes(ENTITY::IS_ENTITY_IN_AIR(you))) && game::groundZ(c, &z)) {  // set down on the ground
+        Hit h;
+        bool ground = cast(vec(c.x, c.y, c.z - 3.f), vec(c.x, c.y, c.z - 900.f), g_ufo.v, &h) && !(h.e == you);
+        if (ground) z = h.at.z; else ground = game::groundZ(c, &z);
+        util::log("ufo: left %.0f m up: ground %s", double(ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(you, TRUE)), ground ? util::fmt("%.0f m below", double(c.z - z)).c_str() : "not found");
+        if ((inIt || yes(ENTITY::IS_ENTITY_IN_AIR(you))) && ground) {  // set down on the ground
             game::teleport(you, vec(c.x, c.y, z + 1.f));
             ENTITY::SET_ENTITY_VELOCITY(you, vec(0, 0, 0));
         }
-        ENTITY::SET_ENTITY_VISIBLE(you, you == game::me() && player::state().invisible ? FALSE : TRUE);
+        showAgain(you);
+        g_shown = you;
+        g_shownUntil = util::now() + (alive(you) ? 3.0 : 20.0);
     }
     unshield(kUfoShield);
     ufoParts(g_ufo);
-    for (Glow& g : g_rim) glowStop(g, 0);
-    ufoRoomOff();
     g_ufo = Ufo{};
 }
 bool roomAbove(const Ped& me) {  // 14 m wide, 12 m up
@@ -1241,40 +1151,37 @@ void ufoStart() {
             if (ok) break;
         }
         if (game::exists(u.v)) {
-            ENTITY::SET_ENTITY_HAS_GRAVITY(u.v, FALSE);
-            ENTITY::FREEZE_ENTITY_POSITION(u.v, TRUE);
-            ENTITY::SET_ENTITY_VISIBLE(u.v, FALSE);
-            const bool shell = ufoRoomOn();
-            const auto add = [&](const char* n, float z, float turned) {
+            ENTITY::FREEZE_ENTITY_POSITION(u.v, TRUE);  // until you sit in it
+            ENTITY::SET_ENTITY_ALPHA(u.v, 0, FALSE);
+            const auto add = [&](const char* n, int kind, const Vector3& to = vec(0.f, 0.f, -1.f)) {
                 const uint64_t key = util::modelKey(n);
                 Object o;
-                const bool valid = game::modelValid(key), loaded = valid && game::loadModel(key, 5000);
-                const bool made = loaded && game::exists(u.v) && game::createObject(key, vec(at.x, at.y, at.z + 4.f), &o) && game::exists(o);
-                if (loaded) game::releaseModel(key);
-                util::log("ufo: %s: %s", n, made ? "made" : loaded ? "loaded, but not made" : valid ? "didn't load" : "not a model now");
-                if (!made) return false;
-                u.parts.push_back(o);
-                if (!game::exists(u.v)) return false;
-                ENTITY::SET_ENTITY_COLLISION(o, FALSE, FALSE, FALSE);
-                ENTITY::ATTACH_ENTITY_TO_ENTITY(o, u.v, 0, vec(0.f, 0.f, z), vec(game::rotIsDegrees() ? turned : turned * kTurn / 360.f, 0.f, 0.f), FALSE, FALSE, FALSE, FALSE, 2);
-                if (game::nativeOk(0xE2F865451423ED79ull)) vh::invoke<void>(0xE2F865451423ED79ull, o, TRUE);  // its own lights on
-                if (game::nativeOk(0x53A80D1BF83F0785ull)) vh::invoke<void>(0x53A80D1BF83F0785ull, o, 5.f);   // and strong. GUESS: 5
-                return true;
+                const bool made = game::modelValid(key) && game::loadModel(key, 5000) && game::exists(u.v) && game::createObject(key, vec(at.x, at.y, at.z + 4.f), &o) && game::exists(o);
+                if (made) { 
+                    ENTITY::SET_ENTITY_COLLISION(o, FALSE, FALSE, FALSE);
+                    ENTITY::ATTACH_ENTITY_TO_ENTITY(o, u.v, 0, to, vec(0.f, 0.f, 0.f), FALSE, FALSE, FALSE, FALSE, 2);
+                    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, TRUE, TRUE);  // or the game may tidy them away
+                    ENTITY::SET_ENTITY_LOD_DIST(o, 1500);
+                    if (game::nativeOk(kLampsOn)) vh::invoke<void>(kLampsOn, o, TRUE);
+                    u.parts.push_back({o, kind, kind != 1 && kind != 2});
+                    if (kind == 1 || kind == 2) ENTITY::SET_ENTITY_VISIBLE(o, FALSE);
+                }
+                else util::log("ufo: %s: not made", n);
+                return made;
             };
-            if (!shell || !add("int_ufo_exterior_shell", -1.f, 0.f)) {
-                u.plain = true;
-                if (add("ufo_ship_mission_proxy", -1.f, 0.f)) {  // GUESS: the heights, from pictures of the hull
-                    add("prop_am_ld_mission_ufo_abduction_sun_01a", 3.2f, 0.f);  // a 4 m glowing ball, half out of the top: the dome
-                    add("prop_am_light_ufo_01a", 3.4f, 0.f);                     // a 5 m ring of light round it
-                    add("prop_am_light_ufo_01a", -0.7f, 180.f);                  // and one below
-                    add("le_ufo_circ_01", -0.9f, 180.f);
+            if (add("ufo_ship_mission_proxy", 0)) {
+                add("prop_am_light_ufo_01a", 1);
+                add("le_b_sphere_ufo_mid_light", 3, vec(0.f, 0.f, 1.9f));
+                for (int i = 0; i < 12; ++i) {
+                    const float a = kTurn * float(i) / 12.f;
+                    add(i & 1 ? "prop_am_ld_ufo_crystal_ball_01a" : "prop_am_ld_ufo_planet_03", 10 + i, vec(std::cos(a) * 10.2f, std::sin(a) * 10.2f, 1.1f));
                 }
             }
+            for (const char* n : {"ufo_ship_mission_proxy", "prop_am_light_ufo_01a", "le_b_sphere_ufo_mid_light", "prop_am_ld_ufo_crystal_ball_01a", "prop_am_ld_ufo_planet_03"}) game::releaseModel(util::modelKey(n));
         }
         g_ufo.making = false;
         if (ask != g_ufoAsk || u.parts.empty() || !game::exists(u.v) || !alive(me) || !(game::me() == me) || riding(me)) {
             ufoParts(u);
-            ufoRoomOff();
             if (ask == g_ufoAsk) util::notify("The game wouldn't make the saucer");
             return;
         }
@@ -1282,89 +1189,38 @@ void ufoStart() {
         ENTITY::SET_ENTITY_INVINCIBLE(u.v, TRUE);
         shield(me, kUfoShield);
         PED::SET_PED_INTO_VEHICLE(me, u.v, -1);
-        VEHICLE::SET_VEHICLE_ENGINE_ON(u.v, FALSE, TRUE, TRUE);  // no rotor noise: it's flown here
+        ENTITY::FREEZE_ENTITY_POSITION(u.v, FALSE);
+        VEHICLE::SET_VEHICLE_ENGINE_ON(u.v, TRUE, TRUE, FALSE);
         u.on = true;
         u.you = me;
-        u.out = u.last = util::now();
-        u.face = game::heading(u.v);
-        u.at = game::coords(u.v);
+        u.out = util::now();
         g_ufo = u;
-        ufoShow(g_ufo);
-        ufoCamOpen();
-        util::notify("Move with the stick or W A S D, up with Space or RT, down with Ctrl or LT. Get out to send it away");
+        ufoPlace(g_ufo, u.out);
+        util::Pad pad;
+        const std::string key = kKeyNames[std::clamp(g_key, 0, 3)];
+        static const char* const kStick[] = {"L3 (click the left stick)", "L3 (press the left stick)", "the left stick, pressed in"};
+        const std::string hold = util::padState(&pad) ? std::string(kStick[std::clamp(util::padFamily(), 0, 2)]) + ", or " + key + " on the keyboard," : key;
+        util::notify("It flies like a helicopter. Hold %s to beam up what's below. Get out to send it away", hold.c_str());
     });
 }
 void ufoTick(double now, const Ped& me) {
     if (!(me == g_ufo.you) || !game::exists(g_ufo.v) || otherMode()) return ufoOff();
     if (PED::GET_VEHICLE_PED_IS_USING(me, FALSE) == g_ufo.v) g_ufo.out = now;
     if (now - g_ufo.out > 0.6) return ufoOff();
-    const float dt = float(std::clamp(now - g_ufo.last, 0.0, 0.1));
-    g_ufo.last = now;
-    if (now >= g_ufo.hide) {  // the game may show them again
-        g_ufo.hide = now + 0.25;
-        ENTITY::SET_ENTITY_VISIBLE(me, FALSE);
-        ufoShow(g_ufo);
-        ENTITY::FREEZE_ENTITY_POSITION(g_ufo.v, TRUE);
-    }
-    if (game::dist(game::coords(g_ufo.v), g_ufo.at) > 30.f) g_ufo.at = game::coords(g_ufo.v);  // something else moved it
-    const Vector3 c = g_ufo.at, s = stick(), d = game::rotToDir(CAM::GET_GAMEPLAY_CAM_ROT(2));
-    util::Pad pad{};
-    const bool has = util::padState(&pad), free_ = !ui::textInputActive();
-    float up = 0;
-    if (free_) up = float(ui::keyDown(VK_SPACE)) - float(ui::keyDown(VK_CONTROL) || ui::keyDown(VK_LCONTROL));
-    if (has && (pad.rightTrigger > 40 || pad.leftTrigger > 40)) up = (float(pad.rightTrigger) - float(pad.leftTrigger)) / 255.f;
-    const float k = std::min(1.f, 2.5f * dt);
-    Vector3 want = vec(s.x * g_ufoSpeed, s.y * g_ufoSpeed, up * g_ufoSpeed * 0.5f);
-    Hit h;
-    if (cast(c, vec(c.x, c.y, c.z - 5.f), g_ufo.v, &h) && want.z < 2.f && !(h.e == me)) want.z = 2.f;  // never into the ground
-    g_ufo.go = vec(g_ufo.go.x + (want.x - g_ufo.go.x) * k, g_ufo.go.y + (want.y - g_ufo.go.y) * k, g_ufo.go.z + (want.z - g_ufo.go.z) * k);
-    const float step = std::sqrt(g_ufo.go.x * g_ufo.go.x + g_ufo.go.y * g_ufo.go.y + g_ufo.go.z * g_ufo.go.z);
-    if (step > 0.5f) {  // it's 14 m wide: nothing solid may come nearer than its rim
-        const float room = 8.f + step * dt;
-        const Vector3 mid = vec(c.x, c.y, c.z + 1.5f), to = vec(c.x + g_ufo.go.x / step * room, c.y + g_ufo.go.y / step * room, c.z + 1.5f + g_ufo.go.z / step * std::min(room, 5.f));
-        if (cast(mid, to, g_ufo.v, &h) && !(h.e == me)) {
-            const float in = g_ufo.go.x * h.normal.x + g_ufo.go.y * h.normal.y + g_ufo.go.z * h.normal.z;
-            if (in < 0.f) g_ufo.go = vec(g_ufo.go.x - h.normal.x * in, g_ufo.go.y - h.normal.y * in, g_ufo.go.z - h.normal.z * in);  // it slides along
-        }
-    }
-    g_ufo.at = vec(c.x + g_ufo.go.x * dt, c.y + g_ufo.go.y * dt, c.z + g_ufo.go.z * dt);
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_ufo.v, g_ufo.at, FALSE, FALSE, FALSE, 0.f);
-    g_ufo.face += std::remainder(std::atan2(-d.x, d.y) - g_ufo.face, kTurn) * std::min(1.f, 3.f * dt);
-    const float unit = game::rotIsDegrees() ? 360.f / kTurn : 1.f, fx = -std::sin(g_ufo.face), fy = std::cos(g_ufo.face), lean = 0.22f / std::max(10.f, g_ufoSpeed);
-    const float ahead = g_ufo.go.x * fx + g_ufo.go.y * fy, side = g_ufo.go.x * fy - g_ufo.go.y * fx;
-    ENTITY::SET_ENTITY_ROTATION(g_ufo.v, vec(-ahead * lean * unit, side * lean * unit, g_ufo.face * unit), 2, TRUE);  // it leans into the way it goes
-    if (g_ufoCam >= 0) {  // far enough back to see all of it
-        Vector3 eye = vec(c.x - d.x * 27.f, c.y - d.y * 27.f, c.z + 2.f - d.z * 27.f + 5.f);
-        if (cast(vec(c.x, c.y, c.z + 7.f), eye, g_ufo.v, &h)) eye = vec(c.x + (h.at.x - c.x) * 0.9f, c.y + (h.at.y - c.y) * 0.9f, c.z + 7.f + (h.at.z - c.z - 7.f) * 0.9f);
-        CAM::SET_CAM_COORD(g_ufoCam, eye, FALSE);
-        CAM::SET_CAM_ROT(g_ufoCam, CAM::GET_GAMEPLAY_CAM_ROT(2), 2, FALSE);
-    }
-    if (game::nativeOk(kLight)) {  // green and blue lamps going round the rim, a big one below (Buzzacaro)
-        const int hour = CLOCK::GET_CLOCK_HOURS();
-        const bool day = hour >= 6 && hour <= 19;
-        for (int i = 0; i < 12; ++i) {
-            const float a = float(std::fmod(now, 1000.0)) * 2.2f + float(i) * kTurn / 12.f;
-            GRAPHICS::DRAW_LIGHT_WITH_RANGE(game::offset(g_ufo.v, std::cos(a) * 7.6f, std::sin(a) * 7.6f, 1.2f), i & 1 ? 40 : 60, i & 1 ? 220 : 255, i & 1 ? 255 : 120, day ? 8.f : 6.f, day ? 180.f : 30.f);
-        }
-        GRAPHICS::DRAW_LIGHT_WITH_RANGE(game::offset(g_ufo.v, 0.f, 0.f, -3.5f), 120, 255, 160, day ? 32.f : 22.f, day ? 280.f : 25.f);
-    }
-    if (g_ufo.plain) {  // the rim crackles, so you see its shape against its own black. GUESS: how big
-        static const uint32_t crackle = util::joaat("ent_amb_electric_crackle"), burst = util::joaat("ent_anm_electric_sparks_burst_loop");
-        for (int i = 0; i < kRim; ++i) {
-            const float a = float(std::fmod(now, 1000.0)) * 1.4f + float(i) * kTurn / float(kRim);
-            glowAt(g_rim[i], i % 2 ? burst : crackle, game::offset(g_ufo.v, std::cos(a) * 7.2f, std::sin(a) * 7.2f, 0.9f), vec(0, 0, 0), 2.6f);
-        }
-        glowAt(g_rim[kRim], crackle, game::offset(g_ufo.v, 0.f, 0.f, -1.5f), vec(0, 0, 0), 5.f);
-    }
+    ufoPlace(g_ufo, now);
+    const Vector3 c = game::coords(g_ufo.v);
+    if (g_ufo.colour > 0 && g_ufo.colour != 1 && game::nativeOk(kLight)) GRAPHICS::DRAW_LIGHT_WITH_RANGE(game::offset(g_ufo.v, 0.f, 0.f, -4.f), g_ufo.colour == 3 ? 255 : 50, g_ufo.colour == 4 ? 255 : 110, g_ufo.colour == 3 ? 30 : 255, 30.f, 60.f);  // the ground below flashes with it
     if (!keyHeld()) return;
-    if (game::nativeOk(kLight))  // the beam: green light all the way down
-        for (int i = 0; i < 6; ++i) GRAPHICS::DRAW_LIGHT_WITH_RANGE(vec(c.x, c.y, c.z - 4.f - 5.f * float(i)), 120, 255, 160, 12.f, 220.f);
+    Hit h;
+    const float low = cast(vec(c.x, c.y, c.z - 4.f), vec(c.x, c.y, c.z - 200.f), g_ufo.v, &h) ? std::max(h.at.z, c.z - 200.f) : c.z - 60.f, high = c.z - low;
+    if (game::nativeOk(kLight))  // the beam: white light all the way down, as the mission's
+        for (float d = 4.f; d < high; d += std::max(5.f, high / 12.f)) GRAPHICS::DRAW_LIGHT_WITH_RANGE(vec(c.x, c.y, c.z - d), 200, 225, 255, 12.f, 220.f);
     if (now < g_ufo.beam) return;
     g_ufo.beam = now + 0.5;
     for (int kind = 0; kind < 2; ++kind)  // whoever and whatever is below
-        for (const Entity& e : around(kind, vec(c.x, c.y, c.z - 25.f), 45.f, 12)) {
+        for (const Entity& e : around(kind, vec(c.x, c.y, low + 2.f), 30.f, 12)) {
             const Vector3 p = game::coords(e);
-            if (p.z < c.z - 4.f && flatDist(p, c) < 9.f) lift(e, 6.f, std::clamp(double(c.z - p.z - 4.f) / 6.0, 1.0, 8.0), std::clamp(g_beamEnd, 0, 2), false, false);
+            if (p.z < c.z - 4.f && flatDist(p, c) < 10.f) lift(e, 6.f, std::clamp(double(c.z - p.z - 4.f) / 6.0, 1.0, 20.0), std::clamp(g_beamEnd, 0, 2), false, false);
         }
 }
 
@@ -2001,7 +1857,6 @@ const Chaos kChaos[] = {
      }, nothing},
     {"Strange Eyes", kScreen, 14, strangeEyes, nothingYet, [] { fxStop(-1, kChaosFx); }},
     {"Night Goggles", kScreen, 14, [] { g_night.chaos = !g_night.on && game::nativeOk(kNight); return g_night.chaos; }, nothingYet, [] { g_night.chaos = false; }},
-    {"Heat Goggles", kScreen, 14, [] { g_heat.chaos = !g_heat.on; return g_heat.chaos; }, nothingYet, [] { g_heat.chaos = false; }},
     {"Tunnel Vision", kScreen, 12, go,
      [](double) {
          if (ui::hidden()) return;
@@ -2094,12 +1949,11 @@ void letGo() {
     firesOut(now);
     fxStop(-1);
     lookOff();
-    const bool night = g_night.on, heat = g_heat.on;
-    g_night.on = g_heat.on = false;
+    const bool night = g_night.on;
+    g_night.on = false;
     visionTick(now);
     expose(0.f);
     g_night.on = night;
-    g_heat.on = heat;
     g_boltShown = 0;
     g_shotAt = -100;
 }
@@ -2152,13 +2006,14 @@ int buildFunMenu() {
         .link("Chaos Mode", chaosM, "Something random every few seconds.")
         .link("Pets", petM, "A dog, a cat or something bigger that follows you.")
         .link("Crazy Guns", gunM, "Fire, lightning and a beam that lifts people.")
-        .action("Fly a UFO", "The game's own flying saucer, and you fly it. Press again to land and leave it.", [] { ufoStart(); })
+        .action("Fly a UFO", "The alien ship from the game's own mission. It flies like a helicopter, with a beam that lifts cars and people. Best at night. Press again to land and leave it.", [] { ufoStart(); })
         .exp()
         .val([] { return std::string(g_ufo.on ? "Flying" : g_ufo.making ? "..." : ""); })
-        .real("UFO Speed", &g_ufoSpeed, 10.f, 120.f, 5.f, "%.0f m/s", "How fast the saucer flies.")
+        .toggle("UFO Light Show", &g_ufoShow, "The saucer's lamps flash like crazy. Off: they just glow.")
+        .toggle("UFO Dome and Rim Lights", &g_ufoExtra, "A glowing dome on top and lights round the rim. Off: exactly the ship from the game's alien mission.")
         .toggle("Hulk", &g_hulk, "Hold jump and let go for a huge leap. The landing throws everyone back, and you can pick up and throw cars and people.", [] { hulkChanged(); })
         .noSave()
-        .list("Grab and Beam Key", &g_key, keys, "Hulk: grab, then throw. In the UFO: hold for the beam. On a pad it's L3.")
+        .list("Grab and Beam Key", &g_key, keys, "Hulk: grab, then throw. UFO: hold for the beam. This is the keyboard key; on a controller it's always L3 (click the left stick).")
         .action("Tsunami", "The sea pulls back, floods the city and drains again. Press again to stop it.", [] {
             if (g_sea.on) return seaBack();
             if (!need(kWater, "Tsunami")) return;
@@ -2222,25 +2077,28 @@ int buildVisionMenu() {
         .noSave()
         .exp()
         .real("Night Vision Brightness", &g_nightBright, 0.5f, 8.f, 0.5f, "%.1f", "Only for when the game's own night vision doesn't start.")
-        .toggle("Heat Vision", &g_heat.on, "People and animals glow, through walls too.", {})
         .noSave()
         .link("Screen Effects", fxM, "Arcade screens, cameras, drugs and photo filters.")
         .link("Loot ESP", lootM, "Cash, pickups and secrets through walls.");
     return id;
 }
 
+bool flyingUfo() { return g_ufo.on; }
+void leaveUfo() { ufoOff(); }
+
 void tick(double now) {
-    const bool vision = g_night.on || g_night.chaos || g_night.asked || g_heat.on || g_heat.chaos || g_heat.set;
+    const bool vision = g_night.on || g_night.chaos || g_night.asked;
     const bool guns = g_flame || g_boltGun || g_beamGun, chaos = g_chaos || !g_running.empty();
     const bool swat = g_swat.on || g_swat.making, breath = g_breath || g_breathSet, armour = g_armour || g_vest.on;
     static bool s_gone = true;  // letGo() is done for this character already
     static Ped s_me;
     if (!vision && !guns && !chaos && !g_hulk && !swat && !g_cab.on && !breath && !armour && g_fx.empty() && g_look < 0 && !g_loot && g_lifts.empty() && g_fires.empty() && !g_jetOn && g_fading.empty() && g_trash.empty() && g_pets.empty() &&
-        !g_ufo.on && !g_sea.on && !g_calm && !g_crime && g_left.empty() && !g_shield && g_boltShown == 0 && now > g_nameUntil) {  // all off: not one native
+        !g_ufo.on && !g_sea.on && !g_calm && !g_crime && g_left.empty() && !g_shield && g_boltShown == 0 && now > g_nameUntil && now > g_shownUntil) {  // all off: not one native
         s_me = Ped{};
         return;
     }
     const Ped me = game::me();
+    if (!g_ufo.on && g_shownUntil > now && game::exists(g_shown)) showAgain(g_shown);  // the game hides you with the helicopter for a moment longer
     if (!s_me.valid()) { s_me = me; s_gone = false; }
     if (!(me == s_me) || !alive(me)) {  // someone else now, or dead: everything back first
         if (!s_gone) letGo();
@@ -2274,7 +2132,7 @@ void tick(double now) {
 }
 
 void off() {
-    g_night.on = g_heat.on = g_loot = g_flame = g_boltGun = g_beamGun = g_chaos = false;
+    g_night.on = g_loot = g_flame = g_boltGun = g_beamGun = g_chaos = false;
     g_breath = g_armour = g_calm = g_crime = false;
     letGo();
     petsGone(false);
@@ -2295,10 +2153,9 @@ bool check(const char* label, std::string* what) {
     const Ped me = game::me();
     if (!what || !game::exists(me)) return false;
     const auto any = [&](std::initializer_list<const char*> l) { for (const char* c : l) if (s == c) return true; return false; };
-    if (any({"Night Vision", "Heat Vision"})) {
+    if (any({"Night Vision"})) {
         if (!game::nativeOk(kNightIs) || !game::nativeOk(kHeatIs)) return false;
-        *what = util::fmt("the game's own night vision %s, heat vision %s; ours: exposure %+.1f, %d warm bodies", yes(vh::invoke<BOOL>(kNightIs)) ? "on" : "off",
-                          yes(vh::invoke<BOOL>(kHeatIs)) ? "on" : "off", double(g_exposure), g_heat.set ? int(g_warm.size()) : 0);
+        *what = util::fmt("the game's own night vision %s; ours: exposure %+.1f", yes(vh::invoke<BOOL>(kNightIs)) ? "on" : "off", double(g_exposure));
         return true;
     }
     if (s == "Hulk") {
@@ -2338,9 +2195,8 @@ bool check(const char* label, std::string* what) {
     }
     if (s == "Fly a UFO") {
         int on = 0;
-        for (const Object& o : g_ufo.parts) on += game::exists(o) && yes(ENTITY::IS_ENTITY_ATTACHED(o)) && yes(ENTITY::IS_ENTITY_VISIBLE(o));
-        *what = game::exists(g_ufo.v) ? util::fmt("saucer there, parts %d (%s hull), helicopter %s, camera %d, going %.0f m/s, %.0f m up", on, g_ufo.plain ? "black" : "real", yes(ENTITY::IS_ENTITY_VISIBLE(g_ufo.v)) ? "VISIBLE" : "hidden", g_ufoCam, double(std::sqrt(g_ufo.go.x * g_ufo.go.x + g_ufo.go.y * g_ufo.go.y + g_ufo.go.z * g_ufo.go.z)),
-                                                  double(ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(g_ufo.v, TRUE))) : std::string("no saucer");
+        for (const UfoPart& p : g_ufo.parts) on += game::exists(p.o) && yes(ENTITY::IS_ENTITY_VISIBLE(p.o));
+        *what = game::exists(g_ufo.v) ? util::fmt("saucer there, %d of %d parts seen, %.0f m/s, %.0f m up", on, int(g_ufo.parts.size()), double(ENTITY::GET_ENTITY_SPEED(g_ufo.v)), double(ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(g_ufo.v, TRUE))) : std::string("no saucer");
         *what += yes(ENTITY::IS_ENTITY_VISIBLE(me)) ? ", you're visible" : ", you're hidden";
         if (!g_trash.empty()) *what += util::fmt(", %d things still to be taken away", int(g_trash.size()));
         return true;

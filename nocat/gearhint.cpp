@@ -4,10 +4,19 @@
 #include "drivetrain.h"
 #include <string>
 #include <vector>
+namespace vehicles { bool drivetrainSupported(uint64_t model); }
 namespace nocat::gearhint {
 int g_mode = 1;  // 0 off, 1 always in manual, 2 the first 20 seconds
 int* mode() { return &g_mode; }
 bool g_pad = false;
+bool driving() {  // at the wheel of something with gears: not a helicopter, plane or boat
+    if (!game::driverSeat()) return false;
+    static Vehicle s_v;
+    static bool s_is = false;
+    const Vehicle v = game::vehicle();
+    if (!(v == s_v)) { s_v = v; s_is = game::exists(v) && vehicles::drivetrainSupported(game::modelOf(v)); }
+    return s_is;
+}
 // X and B held together: manual or automatic. (Held buttons never shift: drivetrain.cpp only takes taps.)
 void tick(double now) {
     static double s_both = 0.0;
@@ -15,7 +24,7 @@ void tick(double now) {
     util::Pad p{};
     g_pad = util::padState(&p);
     auto& o = drive::settings;
-    if (!o.enabled || !g_pad || (p.buttons & 0x6000) != 0x6000 || ui::isOpen() || !game::driverSeat()) { s_both = 0.0; s_done = false; return; }
+    if (!o.enabled || !g_pad || (p.buttons & 0x6000) != 0x6000 || ui::isOpen() || !driving()) { s_both = 0.0; s_done = false; return; }
     if (s_both == 0.0) s_both = now;
     if (s_done || now - s_both < 0.6) return;
     s_done = true;
@@ -27,7 +36,7 @@ void draw(double now) {
     tick(now);
     static double s_since = -1.0;
     const auto& o = drive::settings;
-    if (!g_mode || !o.enabled || o.mode != 0 || ui::isOpen() || ui::hidden() || !game::driverSeat()) { if (!o.enabled || o.mode != 0 || !game::driverSeat()) s_since = -1.0; return; }
+    if (!g_mode || !o.enabled || o.mode != 0 || ui::isOpen() || ui::hidden() || !driving()) { if (!o.enabled || o.mode != 0 || !driving()) s_since = -1.0; return; }
     if (s_since < 0.0) s_since = now;
     if (g_mode == 2 && now - s_since > 20.0) return;
     const bool pad = g_pad && o.preset > 0;

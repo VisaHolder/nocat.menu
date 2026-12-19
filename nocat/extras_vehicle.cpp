@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
+namespace nocat::extrasn2 { bool flyingUfo(); }
 namespace nocat {
 namespace extrasv {
 namespace {
@@ -224,7 +225,7 @@ void lookTick(double now, const Vehicle& car) {
     }
     // Seen again as soon as you get out: you'd never find it.
     if (g_hiddenCar.valid() && (!g_invisible || !(car == g_hiddenCar))) { visibleAgain(); g_hiddenNext = 0; }
-    if (g_invisible && car.valid() && now >= g_hiddenNext) {
+    if (g_invisible && car.valid() && now >= g_hiddenNext && !extrasn2::flyingUfo()) {  // hiding the UFO's helicopter hides the UFO
         g_hiddenNext = now + 0.5;
         if (yes(ENTITY::IS_ENTITY_VISIBLE(car))) {  // one already hidden by something else isn't ours to show again
             ENTITY::SET_ENTITY_VISIBLE(car, FALSE);

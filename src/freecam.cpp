@@ -255,7 +255,7 @@ int buildMenu() {
                 "mouse look, Z / X zoom. Pad: sticks and triggers.")
         .noSave()
         .real("Flight Speed", &g_speed, 0.1f, 10.0f, 0.1f, "%.1fx", "Base speed 10 m/s times this. Hold to scroll fast.")
-        .real("FOV", &g_fov, 10.f, 120.f, 1.f, "%.0f\xC2\xB0", "Freecam field of view (Z / X while flying).")
+        .real("Freecam FOV", &g_fov, 10.f, 120.f, 1.f, "%.0f\xC2\xB0", "Freecam field of view (Z / X while flying).")
         .action("Move Player to Camera", "Teleport your character to where the camera is.", [] {
             Vector3 p;
             if (!position(&p)) return util::notify("Freecam is off");

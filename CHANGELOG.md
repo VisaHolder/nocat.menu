@@ -1,8 +1,17 @@
 # Changelog
 
+## 0.2 - 19 December 2026
+
+**New**
+- Sandbox > More Fun > Fly a UFO: the alien ship from the game's own mission. It flies like a helicopter, its lights flash, and its beam lifts cars and people. UFO Light Show and UFO Dome and Rim Lights change how it looks.
+- Creator & Freecam: Field of View, for on foot, vehicles and first person.
+
+**Fixed**
+- The gear buttons no longer show in helicopters, planes and boats.
+
 ## 0.1 - 19 December 2026
 
-The first release. Based on Kerosene 0.14.0-alpha.
+The first release.
 
 **The look**
 - Two menu styles: Phone (a home screen of apps) and Classic (a clean list). You choose on the first start.
@@ -20,10 +29,9 @@ The first release. Based on Kerosene 0.14.0-alpha.
 - Creator & Freecam: Replay & Ghost, No AFK Camera
 - Settings: Presets & Tools, Skip Title Screens, Draw in Game Frame
 
-**Changed from Kerosene**
+**Also**
 - A weapon finish that is already set can be changed. Makeup goes on. Guns, parts and clothes go to the character you play.
 - Aim Assist is now the Aimbot page, with hitboxes, prediction, lock-on feel and a triggerbot.
 - ESP looks at every ped and vehicle the game has loaded, up to 2 km, and spreads the work over several frames.
 - Run Speed also works on a slow walk.
-- Kerosene's update check is off, and its themes, banner and Theme Studio are not part of this menu.
 - Builds with g++.
