@@ -1,0 +1,106 @@
+nocat.menu is made of parts with different licenses. This file says which is which.
+
+  nocat/               our own code                                     Part 1
+  data/ui/             our own pictures                                 Part 1 (see the note on icons below it)
+  data/themes/         our own theme                                    Part 1
+  build.*, docs/,      our own build files and texts                    Part 1
+  README.md, CHANGELOG.md, .github/
+
+  src/                 Kerosene's source, changed for nocat.menu.       Part 2 (MIT)
+                       Our changes inside these files are MIT too.
+  include/             Kerosene's addon header, unchanged               Part 2 (MIT)
+  data/*.txt           Kerosene's catalogs                              Part 2 (MIT) and Part 4
+  data/locales/        Kerosene's translations                          Part 2 (MIT)
+  sdk/vicehook/        the ViceHook SDK, unchanged                      Part 3 (MIT) and Part 4
+
+The finished nocat.asi contains all of them, so whoever shares it has to follow every part.
+
+
+PART 1: THE NOCAT.MENU LICENSE (our own files)
+==============================================
+
+Copyright (c) 2026 nocat.menu
+
+You may use, copy, change and share these files, or parts of them, free of charge, also inside your own project, as long
+as you do all of this:
+
+ 1. Credit. Say clearly, where people will see it, that your work uses nocat.menu, with a link to
+    https://github.com/VisaHolder/nocat.menu. It has to be in the README or on the download page, and if your work has a menu or another
+    screen of its own, also in its credits or About page.
+ 2. Keep our credits. Don't remove or hide the credits, copyright lines and license texts that are already here, for
+    nocat.menu or for anybody else.
+ 3. Pass it on. Include this license with every copy, source or finished file, and say so if you changed something.
+ 4. Don't pretend. Don't say that you made the original, and don't use the name nocat.menu or its logo in a way that
+    looks as if your version came from us.
+
+If you don't follow these conditions, you have no permission to use these files. It comes back by itself when you put it
+right within 30 days of noticing it or being told.
+
+THESE FILES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE FILES OR THEIR USE.
+
+Part 1 is only about our own files. It takes away nothing that the licenses below give you.
+
+
+PART 2: KEROSENE (src/, include/, data/*.txt, data/locales/)
+============================================================
+
+MIT License
+
+Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
+Changes: Copyright (c) 2026 nocat.menu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+PART 3: VICEHOOK SDK (sdk/vicehook/)
+====================================
+
+MIT License, Copyright (c) 2026 Ethan Aldrich. The full text is in sdk/vicehook/LICENSE and its own notices are in
+sdk/vicehook/NOTICE.md.
+
+
+PART 4: OTHER PEOPLE'S MATERIAL INSIDE THOSE PARTS
+==================================================
+
+The full list, with what each is used for, is in licenses/Kerosene-THIRD-PARTY.txt; the people who made Kerosene are in
+licenses/Kerosene-CREDITS.md. The ones that ask to be named:
+
+  GTA VI NativeDB from ScriptHook VI (github.com/modpapi/scripthook-vi), CC BY 4.0
+      names and signatures in sdk/vicehook/inc/natives.h, adapted by ViceHook
+  GTA VI Landmarks Data, Copyright (C) 2025-2026 GTADB.ORG and contributors (https://map.gtadb.org), CC BY 4.0
+      the positions in data/locations.txt, reformatted by Kerosene, with regions and categories added
+      CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+  bcpack-rs, Copyright (c) 2026 Ahmet Dedeler (https://github.com/Ahmet-Dedeler/bcpack-rs), used under the MIT license
+      src/ttpf.cpp is a C++ port of its picture reader; the license text is in sdk/vicehook/NOTICE.md
+  silicon-rans, Copyright (c) Microsoft Corporation (https://github.com/microsoft/silicon-rans), MIT
+      tables and decoder in src/ttpf.cpp, with the license text in that file
+  KLVS and Z-ROX
+      the research and data behind Wardrobe > Body Shape (src/bodyshape.cpp), by way of the Modmee Character Editor by
+      Modmee (https://github.com/Modmee/modmee-character-editor). Their notice is in licenses/Kerosene-THIRD-PARTY.txt
+  VISE by letilav0 (https://github.com/letilav0/VISE), Copyright (c) 2026 letilav0, MIT
+      findings used by Kerosene, and the entity pool layout in nocat/pools.cpp. The MIT text is the one in Part 2
+  MinGW-w64 runtime, winpthreads and the GCC runtime library
+      only in a finished nocat.asi, which is linked with them: licenses/MinGW-*.txt and GCC-runtime-exception.txt
+
+
+Grand Theft Auto, GTA VI and Vice City are trademarks of Take-Two Interactive. nocat.menu is not made, approved or
+supported by Rockstar Games or Take-Two, and nothing here gives any right to their games, names or other material.
