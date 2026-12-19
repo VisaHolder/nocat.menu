@@ -16,7 +16,7 @@
 </p>
 
 Works with game build **1.0.2.1** (Xbox Series) and [ViceHook](https://github.com/0x000NULL/vicehook). Tested on VODKA 0.8.1.
-Story mode only. Based on [Kerosene](https://github.com/ACDevkit/Kerosene).
+Story mode only.
 
 ## Install
 
