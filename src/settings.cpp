@@ -2,6 +2,7 @@
 //
 // Translations (0.10.0): Settings > Language, by xuanwoa (github.com/xuanwoa, pull request #15).
 #include "kerosene.h"
+namespace nocat::ported { void off(); }
 namespace nocat::extrasn2 { void off(); }
 namespace nocat::extrasv { void off(); }
 namespace nocat::extrasp { void off(); }
@@ -560,7 +561,7 @@ static int buildAll() {
             firstperson::off();
             player::reset();
             world::reset();
-            sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off();
+            sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
             visuals::reset();
             npc::reset();
             drive::off();
@@ -627,7 +628,7 @@ static int buildAll() {
             firstperson::off();
             player::reset();
             world::reset();
-            sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off();
+            sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
             visuals::reset();
             npc::reset();
             drive::off();
@@ -770,7 +771,7 @@ static int buildAll() {
     // 0.13.1: what powers Kerosene (libraries, data, research), not who helped: contributors and issue reporters are in
     // docs/CREDITS.md and the changelog.
     ui::get(about)
-        .info("nocat.menu", "Built on Kerosene by ACDevkit and contributors (github.com/ACDevkit/Kerosene) and the ViceHook SDK.", [] { return std::string("v0.2"); })
+        .info("nocat.menu", "Built on Kerosene by ACDevkit and contributors (github.com/ACDevkit/Kerosene) and the ViceHook SDK.", [] { return std::string("v0.3"); })
         .info("Target", "", [] { return std::string(KEROSENE_GAME_BUILD_STR); })
         .info("ViceHook", "Script hook, overlay and spawn calls: github.com/0x000NULL/vicehook (MIT).")
         .info("GTA VI NativeDB", "Native names and signatures: ScriptHook VI's NativeDB (CC BY 4.0), github.com/modpapi/scripthook-vi.")

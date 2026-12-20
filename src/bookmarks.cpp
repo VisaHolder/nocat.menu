@@ -1,6 +1,7 @@
 // Kerosene - coordinate bookmarks: named X, Y, Z spots saved to Kerosene\bookmarks.txt.
 #include "kerosene.h"
 namespace nocat::eggs { int buildMenu(); }  // eggs.cpp
+namespace nocat::collect { int buildMenu(); }  // collect.cpp
 
 namespace bookmarks {
 namespace {
@@ -141,6 +142,7 @@ int buildMenu() {
         })
         .link("Locations", locations::menuId(), "1,400+ named places in Leonida: search, nearest, by region or category, interiors.")
         .link("Easter Eggs", nocat::eggs::buildMenu(), "Over 150 secrets: lands you near each one, with a hint and the chapter it needs.")
+        .link("Collectables", nocat::collect::buildMenu(), "Every card, flamingo, hoop, doubloon, meteorite, magazine and more: 1,800 spots, and the nearest one you still need.")
         .link("Saved Locations", g_listMenu, "Your own saved spots, by name: save where you stand or where the "
               "freecam is, then go back to them.")
         .val([] { return g_marks.empty() ? std::string() : util::fmt("%zu", g_marks.size()); })

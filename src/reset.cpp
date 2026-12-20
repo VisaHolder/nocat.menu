@@ -23,6 +23,7 @@
 // Each action asks for a second press within 5 s. With a ViceHook that can't reload plugins, the reset finishes at the next
 // game start (the old files stay moved aside, writes to them stay dropped meanwhile, and you're told).
 #include "kerosene.h"
+namespace nocat::ported { void off(); }
 namespace nocat::extrasn2 { void off(); }
 namespace nocat::extrasv { void off(); }
 namespace nocat::extrasp { void off(); }
@@ -73,7 +74,7 @@ void effectsOff() {
     firstperson::off();
     player::reset();
     world::reset();
-    sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off();
+    sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
     visuals::reset();
     npc::reset();
     drive::off();

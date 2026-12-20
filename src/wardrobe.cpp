@@ -5727,3 +5727,18 @@ bool wearExactly(const Ped& p, const std::vector<metaped::Worn>& want, const std
     return exactly(p, want, who, left);
 }
 }  // namespace wardrobe
+
+namespace wardrobe {  // nocat.menu: Unlock Everything
+int nocatMissing(std::vector<uint32_t>* out) {  // pieces made for the character you play that aren't in the wardrobe
+    int n = 0;
+    for (const CatItem& c : kItems) {
+        if ((c.flags & kFlagNever) || !genderFits(c, g_male == 1, g_storyKey) || owned(c.id)) continue;
+        ++n;
+        if (out) out->push_back(c.id);
+    }
+    return n;
+}
+int nocatAdd(uint32_t id) { int slots = 0; g_given.insert(id); return wallet::addItemTo(storyPed(), id, g_c.wardrobe, 0, &slots); }
+void nocatReload() { reload(); }
+int nocatKind(uint32_t id) { const CatItem* c = catalog(id); return c ? c->parts : -1; }
+}  // namespace wardrobe

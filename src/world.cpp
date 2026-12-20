@@ -512,3 +512,7 @@ void tick(double now) {
 }
 
 }  // namespace world
+
+namespace world {  // nocat.menu: Unlock Everything asks before, so once is enough
+void nocatReveal() { g_revealAsked = util::now(); revealMap(); }
+}  // namespace world

@@ -15,6 +15,7 @@
 #include <cstring>
 #include <unordered_map>
 #include "fastmem.h"
+namespace nocat::ported { bool* quiet(); void visionRows(ui::Menu& m); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp: 0 peds, 1 vehicles
 namespace nocat::extrasm { bool byRoad(); }                // extras_more.cpp
 namespace nocat { bool aiming(); bool loaded(const engine::Handle& h); bool bone(const engine::Handle& h, int tag, const engine::Vec3& origin, engine::Vec3* out); float frameTime(float wall); }  // aimcam.cpp
@@ -1642,7 +1643,7 @@ void cabTick(double now, const Ped& me) {
 }
 
 // ---- you and the people around you ----
-bool g_breath = false, g_breathSet = false, g_armour = false, g_calm = false, g_crime = false;
+bool g_breath = false, g_breathSet = false, g_armour = false, g_calm = false;
 double g_breathNext = 0, g_armourNext = 0, g_calmNext = 0;
 int g_breathOf = 0;
 struct Vest { Ped p; bool on = false; float was = 0; } g_vest;
@@ -1684,9 +1685,6 @@ void calmTick(double now, const Ped& me) {
         if (game::nativeOk(kCalmPeds)) vh::invoke<void>(kCalmPeds, TRUE);  // GUESS: TRUE
         if (now >= g_calmNext && game::nativeOk(kCalmAll)) { g_calmNext = now + 0.5; vh::invoke<void>(kCalmAll, FALSE); }  // GUESS: FALSE
     }
-    if (!g_crime) return;
-    static const std::vector<uint32_t> s_names = [] { std::vector<uint32_t> v{0u}; for (const char* c : kCrimeNames) v.push_back(util::joaat(c)); return v; }();
-    for (uint32_t c : s_names) vh::invoke<void>(kCrime, me, c, 0, 0, 0);  // GUESS: the crimes' names and the three numbers
 }
 
 // ==== Chaos Mode ====
@@ -2031,7 +2029,7 @@ int buildFunMenu() {
         .toggle("Calm Bystanders", &g_calm, "Nobody panics, whatever you do.", needs(kCalm, &g_calm, "Calm Bystanders"))
         .noSave()
         .exp()
-        .toggle("No Crime Reports", &g_crime, "Nobody calls the police on you.", needs(kCrime, &g_crime, "No Crime Reports"))
+        .toggle("No Crime Reports", ported::quiet(), "Nobody reports you to the police, and what you do adds no stars.")
         .noSave()
         .exp()
         .toggle("Infinite Breath", &g_breath, "Stay under water as long as you like.", needs(kBreath, &g_breath, "Infinite Breath"))
@@ -2080,6 +2078,7 @@ int buildVisionMenu() {
         .noSave()
         .link("Screen Effects", fxM, "Arcade screens, cameras, drugs and photo filters.")
         .link("Loot ESP", lootM, "Cash, pickups and secrets through walls.");
+    ported::visionRows(ui::get(id));
     return id;
 }
 
@@ -2093,7 +2092,7 @@ void tick(double now) {
     static bool s_gone = true;  // letGo() is done for this character already
     static Ped s_me;
     if (!vision && !guns && !chaos && !g_hulk && !swat && !g_cab.on && !breath && !armour && g_fx.empty() && g_look < 0 && !g_loot && g_lifts.empty() && g_fires.empty() && !g_jetOn && g_fading.empty() && g_trash.empty() && g_pets.empty() &&
-        !g_ufo.on && !g_sea.on && !g_calm && !g_crime && g_left.empty() && !g_shield && g_boltShown == 0 && now > g_nameUntil && now > g_shownUntil) {  // all off: not one native
+        !g_ufo.on && !g_sea.on && !g_calm && g_left.empty() && !g_shield && g_boltShown == 0 && now > g_nameUntil && now > g_shownUntil) {  // all off: not one native
         s_me = Ped{};
         return;
     }
@@ -2125,7 +2124,7 @@ void tick(double now) {
     if (g_cab.on) cabTick(now, me);
     if (breath) breathTick(now);
     if (armour) armourTick(now, me);
-    if (g_calm || g_crime) calmTick(now, me);
+    if (g_calm) calmTick(now, me);
     if (!g_left.empty()) leftTick(now);
     if (!g_trash.empty()) trashTick(now);
     if (chaos || now < g_nameUntil) chaosTick(now);  // last: it may start any of the others
@@ -2133,7 +2132,7 @@ void tick(double now) {
 
 void off() {
     g_night.on = g_loot = g_flame = g_boltGun = g_beamGun = g_chaos = false;
-    g_breath = g_armour = g_calm = g_crime = false;
+    g_breath = g_armour = g_calm = false;
     letGo();
     petsGone(false);
     ++g_rainAsk;

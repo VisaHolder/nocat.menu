@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+namespace nocat::ported { void waterTick(const Ped& p, bool on); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
 namespace nocat::neon { bool colour(const Vehicle& v, int r, int g, int b); void restore(const Vehicle& v); bool state(const Vehicle& v, std::string* what); }  // neon.cpp
 namespace nocat::extrasm {
@@ -499,10 +500,12 @@ void makePad() {
 }
 void solidTick(double now, const Ped& me) {
     if (g_padMaking) return;
-    if (!g_solid) return padGone();
+    if (!g_solid) { ported::waterTick(me, false); return padGone(); }
     if (!game::exists(g_pad)) { g_pad = Object{}; g_padUsed = false; if (now >= g_padRetry) makePad(); return; }
     const Vehicle car = game::vehicle();
     const bool drives = game::exists(car);
+    ported::waterTick(me, !drives && alive(me) && !otherMode());  // on foot: ViceHook's blocks, which never move under you
+    if (!drives) { if (g_padUsed) { const Vector3 c = game::coords(me); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_pad, vec(c.x, c.y, c.z - 80.f), FALSE, FALSE, FALSE, -1.0f); g_padUsed = false; } return; }
     const Entity who = drives ? Entity(car) : Entity(me);
     const Vector3 at = game::coords(who), v = velocity(who);
     const float up = drives ? vehicles::baseHeight(car) : 1.f, feet = at.z - up;

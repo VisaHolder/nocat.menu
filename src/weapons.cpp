@@ -1397,3 +1397,38 @@ std::vector<std::pair<uint32_t, std::string>> findWeapons(const std::string& tex
     return out;
 }
 }  // namespace weapons
+
+namespace wmods { bool nocatBase(uint32_t weapon, uint32_t* part, uint32_t* slot); }
+namespace weapons {  // nocat.menu: Unlock Everything
+std::vector<uint32_t> nocatGuns() {
+    validate();
+    std::vector<uint32_t> v;
+    for (const CatWeapon& c : kCatalog) if (std::string(kCatNames[c.cat]) != "Story & NPC Versions" && std::string(kCatNames[c.cat]) != "Hidden & Unused" && WEAPON::IS_WEAPON_VALID(c.hash)) v.push_back(c.hash);
+    return v;
+}
+bool nocatHas(uint32_t w) { return has(game::me(), w); }
+bool nocatStore(uint32_t w) {  // straight into the locker at home, as clothes go into the wardrobe, with its standard base part (without one there's no gun to see)
+    const Ped p = game::me();
+    const int inv = INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(p);
+    uint64_t ch[2];
+    Found locker, gun;
+    if (inv == 0 || inv == -1 || !characterNode(p, inv, ch) || !findUnder(inv, ch, 0x7A2BBA25u, &locker)) return false;
+    int said = -9;
+    for (uint32_t slot : {0x7A78C04Du, 0xB0D77466u, 0x1D2757A5u}) {
+        said = wallet::addItemTo(p, w, locker.guid, slot, nullptr);
+        if (said == 0) break;
+    }
+    if (said == 0) for (int i = 0; i < 30 && !findUnder(inv, locker.guid, w, &gun); ++i) WAIT(0);
+    const bool in = said == 0 && findUnder(inv, locker.guid, w, &gun);
+    uint32_t base = 0, slot = 0;
+    int fitted = -9;
+    if (in && wmods::nocatBase(w, &base, &slot)) {
+        PartRec r, k;
+        bool has_ = false;
+        for (uint32_t i = 0; recOf(inv, gun.guid, &r) && i < r.kids(); ++i) has_ = has_ || (childOf(inv, gun.guid, i, &k) && k.slot() == slot);
+        fitted = has_ ? 1 : wallet::addItemTo(p, base, gun.guid, slot, nullptr);
+    }
+    util::log("unlock: gun %08X: into the locker %d, there %d, base part %08X %d", w, said, in, base, fitted);
+    return in;
+}
+}  // namespace weapons

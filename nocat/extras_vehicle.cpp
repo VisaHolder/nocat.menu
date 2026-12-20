@@ -6,6 +6,8 @@
 #include "kerosene.h"
 #include <algorithm>
 #include <cmath>
+namespace nocat::ported { void vehicleRows(ui::Menu& m); }
+namespace nocat::nearcar { void rows(ui::Menu& m); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
 namespace nocat::extrasn2 { bool flyingUfo(); }
 namespace nocat {
@@ -483,6 +485,8 @@ int buildVehicleMenu() {
             if (v.valid()) bring(v);
             else util::notify("Your last vehicle is gone");
         });
+    nearcar::rows(ui::get(id));
+    ported::vehicleRows(ui::get(id));
     return id;
 }
 

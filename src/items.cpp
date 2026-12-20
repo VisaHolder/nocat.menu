@@ -508,3 +508,13 @@ std::string scanLab() {
 }
 std::string giveLab(uint32_t h, bool mark) { return giveNow(h, 1, mark); }
 }  // namespace items
+
+namespace items {  // nocat.menu: Unlock Everything
+int nocatCats() { return kCatCount; }
+const char* nocatCat(int c) { return kItemCats[c]; }
+std::string nocatCatName(int c) { return catName(c); }
+std::vector<uint32_t> nocatList(int c) { std::vector<uint32_t> v; for (const CatItem& it : kItems) if (it.cat == c) v.push_back(it.hash); return v; }
+int nocatHave(uint32_t h) { return have(h); }
+void nocatRefresh() { refreshHave(true); }
+int nocatPage() { return g_main; }
+}  // namespace items

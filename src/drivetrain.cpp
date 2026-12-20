@@ -824,3 +824,16 @@ bool draw() {
     return true;
 }
 } // namespace drive
+
+namespace drive {  // nocat.menu: the gear, revs and speed for the bar at the bottom (gearhint.cpp)
+bool nocatGear(std::string* gear, float* revs, int* speed, const char** unit) {
+    const auto& l = live;
+    if (!l.have || !l.driver) return false;
+    *gear = l.gear < 0 ? std::string("R") : l.gear == 0 ? std::string("N") : util::fmt("%d", l.gear);
+    const float rpm = l.out.rev >= 0 ? l.out.rev : l.input.rpm;
+    *revs = std::clamp(rpm / std::max(l.input.redline, 1.f), 0.f, 1.f);
+    *speed = int(l.input.speed * (cfg.units ? 3.6f : 2.236936f) + .5f);
+    *unit = cfg.units ? "km/h" : "mph";
+    return true;
+}
+}  // namespace drive

@@ -4,13 +4,14 @@
 #include "drivetrain.h"
 #include <string>
 #include <vector>
+namespace drive { bool nocatGear(std::string* gear, float* revs, int* speed, const char** unit); }
 namespace vehicles { bool drivetrainSupported(uint64_t model); }
 namespace nocat::gearhint {
 int g_mode = 1;  // 0 off, 1 always in manual, 2 the first 20 seconds
 int* mode() { return &g_mode; }
 bool g_pad = false;
 bool driving() {  // at the wheel of something with gears: not a helicopter, plane or boat
-    if (!game::driverSeat()) return false;
+    if (!game::driverSeat() || vautodrive::active()) return false;
     static Vehicle s_v;
     static bool s_is = false;
     const Vehicle v = game::vehicle();
@@ -57,6 +58,23 @@ void draw(double now) {
     for (const auto& it : v) w += float(it.first.size()) * letter + gap * 1.2f + float(std::string(it.second).size()) * letter * 0.92f + gap * 1.6f;
     const float h = 0.036f, y = 0.945f;
     float x = 0.5f - w * 0.5f;
+    std::string gear;
+    float revs = 0;
+    int speed = 0;
+    const char* unit = "";
+    if (drive::nocatGear(&gear, &revs, &speed, &unit)) {  // the gear you're in, over the buttons: big, with the speed and the revs
+        static float s_revs = 0;
+        s_revs += (revs - s_revs) * 0.35f;
+        const bool shift = s_revs > 0.9f;
+        const float gw = 0.09f / a, gh = 0.086f, sw = 0.165f / a, all = gw + sw, gx = 0.5f - all * 0.5f, gy = y - gh - 0.008f;
+        ui::rect(gx, gy, all, gh, 0x0A0A0DE6);
+        ui::rect(gx, gy, gw, gh, shift ? 0xFF3B30FF : 0xFF2D85FF);
+        ui::text(gear, gx + gw * 0.5f, gy + gh * 0.5f, 0.066f, 0xFFFFFFFF, 1);
+        ui::text(util::fmt("%d", speed), gx + gw + sw * 0.40f, gy + gh * 0.43f, 0.046f, 0xFFFFFFFF, 1);
+        ui::text(unit, gx + gw + sw * 0.78f, gy + gh * 0.50f, 0.021f, 0xB8B8C2FF, 1);
+        ui::rect(gx + gw, gy + gh - 0.008f, sw, 0.008f, 0x2A2A32FF);
+        ui::rect(gx + gw, gy + gh - 0.008f, sw * s_revs, 0.008f, shift ? 0xFF3B30FF : 0xFFFFFFFF);
+    }
     ui::rect(x, y, w, h, 0x0A0A0DE6);
     ui::rect(x, y, w, 0.0022f, 0xFF2D85FF);
     x += gap;

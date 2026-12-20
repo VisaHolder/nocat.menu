@@ -6,6 +6,11 @@ namespace nocat::gearhint { void draw(double now); }
 namespace nocat::wip { void hide(); }
 namespace nocat::extrasv { int buildVehicleMenu(); int buildWorldMenu(); void tick(double now); }
 namespace nocat::extrasn2 { int buildFunMenu(); int buildVisionMenu(); void tick(double now); }
+namespace nocat::ported { void tick(double now); }
+namespace nocat::nearcar { void tick(double now); }
+namespace nocat::collect { int buildMenu(); }
+namespace nocat::unlockall { int buildMenu(int itemsPage, int wardrobePage, int weaponsPage, int collectPage); }
+namespace nocat::unlocks { void tick(double now); }
 namespace nocat::extrasn { int buildVisionMenu(); int buildRadioMenu(); void tick(double now); }
 namespace nocat::extrasu { int buildReplayMenu(); int buildRoadMenu(); int buildTrickMenu(); int buildPresetMenu(); void tick(double now); }
 namespace nocat::extrasm { int buildDrivingMenu(); int buildShowMenu(); int buildMoveMenu(); int buildCrowdMenu(); int buildTimeMenu(); void tick(double now); }
@@ -127,6 +132,7 @@ void buildMenus() {
         .link("Car Show & Weapons", nocat::extrasm::buildShowMenu(), "Rainbow paint, underglow, guns and rockets on your car, mines and an EMP.");
     ui::get(sandboxM).link("More Fun", nocat::extrasn2::buildFunMenu(), "Hulk, chaos mode, pets, tsunami, flamethrower, lightning gun, abduction beam, a chauffeur and a SWAT helicopter.");
     ui::get(visualsM).link("More Vision", nocat::extrasn2::buildVisionMenu(), "Night vision, screen effects and loot ESP.");
+    const int itemsM = items::buildMenu(), unlockM = nocat::unlockall::buildMenu(itemsM, wardrobeM, weaponsM, nocat::collect::buildMenu());
     nocat::wip::hide();
     ui::get(worldM).link("Visions & Screen", nocat::extrasn::buildVisionMenu(), "Skipped cutscenes, the water level and interiors near you.");
     ui::get(vehicleM).link("Radio, Plate & Magnet", nocat::extrasn::buildRadioMenu(), "Tracks and stations, your own plate text, and cars that fly to you.");
@@ -159,7 +165,7 @@ void buildMenus() {
               "clothing, vehicle parts, weapons and presets. Ctrl+V pastes.",
               [] { hashspawn::preset(hashspawn::kAuto); })
         .markNew("0.12.0")
-        .link("Item Spawner", items::buildMenu(), "Put any item in your inventory: STAKS cards, treasures, "
+        .link("Item Spawner", itemsM, "Put any item in your inventory: STAKS cards, treasures, "
               "magazines, story items, food, tools and more. Missing Only shows what you missed.")
         .markNew("0.13.0");
     nocat::camfov::rows(ui::get(creator));
@@ -187,6 +193,7 @@ void buildMenus() {
             .link("Vehicle", vehicleM, "Repair and flip, Auto Drive, mods (paint, presets, siren, nitrous), "
                   "performance, grip, vehicle jump, fuel and the speedometer.")
             .link("Teleport", teleportM, "The waypoint, Undo Last Teleport, 1,400+ named places, your saved locations, coordinates.")
+            .link("Unlock Everything", unlockM, "All cards, treasures, guns, clothes, skills and the map at once, or pick what you want.")
             .link("Spawner", spawnerM, "Vehicles, peds and bodyguards, and anything by its hash.")
             .link("World", worldM, "Time and weather, clear the area, freeze traffic, riot mode, traffic and peds, gravity, "
                   "reveal the map.")
@@ -339,6 +346,9 @@ void uiMain() {
             PERF("extrasu", nocat::extrasu::tick(now));
             PERF("extrasn", nocat::extrasn::tick(now));
             PERF("extrasn2", nocat::extrasn2::tick(now));
+            PERF("ported", nocat::ported::tick(now));
+            PERF("nearcar", nocat::nearcar::tick(now));
+            PERF("unlocks", nocat::unlocks::tick(now));
             PERF("sandbox::tick", sandbox::tick(now));  // Sandbox (0.12.0, Gamen0ut's #174)
             PERF("noclip::tick", noclip::tick(now, dt));
             PERF("animals::tick", animals::tick(now));

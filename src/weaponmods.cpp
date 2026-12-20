@@ -1482,3 +1482,10 @@ int buildMenu() {
     return g_menu;
 }
 }  // namespace wmods
+
+namespace wmods {  // nocat.menu: Unlock Everything
+bool nocatBase(uint32_t weapon, uint32_t* part, uint32_t* slot) {
+    for (const WmWeapon& w : kWmWeapons) if (w.weapon == weapon) { *part = w.basePart; *slot = w.baseSlot; return w.basePart != 0; }
+    return false;
+}
+}  // namespace wmods
