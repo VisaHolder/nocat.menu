@@ -3,7 +3,7 @@
 ## 0.3 - 19 December 2026
 
 **New**
-- Unlock Everything: every STAKS card, treasure and other item, guns, clothes, skills, the map and the collection, all at once or a kind at a time. Nothing to pick up. Shop Unlocks opens 14,394 car parts, 1,680 guns and attachments and 5,887 clothes in the shops.
+- Unlock Everything: all 513 STAKS cards, all treasures, most other items, guns, clothes (the game keeps 50 of a kind), skills, the map and the collection, all at once or a kind at a time. Nothing to pick up. Shop Unlocks opens 14,394 car parts, 1,680 guns and attachments and 5,887 clothes in the shops.
 - Teleport > Collectables: over 1,800 spots, and the nearest one you still need.
 - Car Prompts: next to a car, the edge of the screen offers to unlock it, flip it back over or remove its tracker. One key (U, or LB + D-pad right), or by itself if you want.
 - Vehicle > Car Controls: Turn Signals Follow the GPS, Siren, Radio Volume.
