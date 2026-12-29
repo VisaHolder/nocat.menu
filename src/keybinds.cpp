@@ -114,19 +114,37 @@ void save() {
 
 // The page and row of a binding now: (page id, row index), or (-1, -1). Pages that build their rows when opened are
 // built first, so the row is current (and there at all).
-std::pair<int, int> locate(const Binding& b) {
+std::pair<int, int> locate(const Binding& b, int* option = nullptr) {
+    int o = -1;
+    const std::vector<std::string> titles = wardrobe::categoryTitles(b.page);  // a category has two: Jason's and Lucia's
     for (int pass = 0; pass < 2; ++pass) {
         for (int id = 0; id < ui::menuCount(); ++id) {
             ui::Menu& m = ui::get(id);
-            if (ui::pageName(id) != b.page && m.title != b.page) continue;
+            if (ui::pageName(id) != b.page && m.title != b.page && std::find(titles.begin(), titles.end(), m.title) == titles.end()) continue;
             if (bool(m.rebuild) != (pass == 1)) continue;
             if (pass == 1) ui::rebuildMenu(id);
-            for (size_t i = 0; i < m.items.size(); ++i)
-                if (m.items[i].key == b.row) return {id, int(i)};
+            const int i = ui::rowByKey(m.items, b.row, &o);
+            if (i < 0) continue;
+            if (option) *option = o;
+            return {id, i};
         }
     }
     return {-1, -1};
 }
+
+// The clothing category or Extra Pieces group a binding's row is in, on its page while the row is found and run; the one that
+// was there is listed again after (it may be on screen).
+struct RowGroup {
+    std::string page;
+    int was;
+    explicit RowGroup(const Binding& b) : page(b.page), was(wardrobe::showGroup(b.page, b.title)) {}
+    ~RowGroup() {
+        if (was == wardrobe::kNoGroup) return;
+        wardrobe::groupBack(page, was);
+        if (ui::isOpen()) ui::refresh();
+    }
+    RowGroup(const RowGroup&) = delete;
+};
 
 // A key a binding can't use: the emulator's or ViceHook's (reservedKey), a hotkey's (with any modifiers: the hotkey would
 // run too), another binding's with the same modifiers (`except`: the one being changed), or W, A, S or D alone (you walk
@@ -229,7 +247,7 @@ void startAdd() {
         Binding b;
         b.page = ui::pageName(menu);
         b.title = m.title;
-        b.row = it.key;
+        b.row = ui::rowKey(it);
         ui::push(g_menu);
         askKey(-1, 0, b);
     });
@@ -238,6 +256,7 @@ void startAdd() {
 
 bool inVehicle() { return game::vehicle().valid(); }
 }  // namespace
+void eachRow(const std::function<void(std::string& page, std::string& row, std::string& title)>& fn) { for (Binding& b : g_binds) fn(b.page, b.row, b.title); }
 
 bool keyUsed(int vk, int mods, std::string* who) {
     if (vk <= 0) return false;
@@ -293,6 +312,8 @@ void load() {
         b.keep = util::trim(f[at + 1]) != "0";
         b.row = util::trim(f[f.size() == 5 ? 4 : 5]);
         if (b.page.empty() || b.row.empty()) continue;
+        wardrobe::movedGroup(b.row, &b.page);
+        wardrobe::movedGroup(b.row, &b.title);
         if (int(g_binds.size()) >= kMax) {
             util::log("keybinds: more than %d bindings in settings.ini; the rest are skipped", kMax);
             break;
@@ -390,7 +411,7 @@ int buildMenu() {
                    save();
                })
             .noWrap();
-        m.action("Pad Combo", "Press this, then hold one pad button and press another (B alone cancels). Esc: no "
+        m.action("Pad Combo", "Press this, then hold one pad button and press another ({B} alone cancels). Esc: no "
                  "combo. Right clears it. The two buttons don't reach the game.",
                  [] { if (valid(g_edit)) askKey(g_edit, 1, Binding()); })
             .val([] {
@@ -427,7 +448,10 @@ int buildMenu() {
         m.action("Try It", "Runs the row now, as the binding would.", [] {
             if (!valid(g_edit)) return;
             const Binding b = g_binds[size_t(g_edit)];
-            const auto at = locate(b);
+            int option = -1;
+            const RowGroup group(b);
+            const auto at = locate(b, &option);
+            if (at.first >= 0) ui::showOption(at.first, at.second, option);
             if (at.first < 0 || !ui::runRow(at.first, at.second))
                 util::notify("%s isn't in the menu now", describe(b).c_str());
         });
@@ -483,9 +507,12 @@ void tick(double) {
     }
     if (run < 0) return;
     const Binding b = g_binds[size_t(run)];  // a copy: running the row can change the bindings
-    const auto at = locate(b);
+    int option = -1;
+    const RowGroup group(b);
+    const auto at = locate(b, &option);
     util::log("keybinds: %s -> %s%s", inputText(b).c_str(), describe(b).c_str(), at.first < 0 ? " (not in the menu now)" : "");
     if (at.first < 0) return util::notify("%s: %s isn't in the menu now", inputText(b).c_str(), describe(b).c_str());
+    ui::showOption(at.first, at.second, option);
     ui::runRow(at.first, at.second);
 }
 

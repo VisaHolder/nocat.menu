@@ -75,7 +75,7 @@ struct Settings {
     bool radar = false, radarRotate = true, radarPeds = true, radarVehicles = true, radarWaypoint = true;
     int radarPlace = 0, radarSize = 1, radarRange = 1;
     // Game minimap blips: what gets one, and a look (style, icon) for each kind (MmKind)
-    bool mm = false, mmPeds = true, mmVehicles = true, mmHostileOnly = false, mmDead = true, mmWrecks = true;
+    bool mm = false, mmPeds = true, mmVehicles = true, mmHostileOnly = false, mmDead = true, mmWrecks = true, mmPolice = false;
     int mmRange = 1, mmMaxPeds = 20, mmMaxVehs = 12, mmSize = 100;
     struct Look { int style, icon; bool pulse; };
     Look mmLook[9] = {
@@ -180,7 +180,7 @@ std::vector<BoolKey> boolKeys() {
         {"vis_radar", &S.radar}, {"vis_radar_rotate", &S.radarRotate}, {"vis_radar_peds", &S.radarPeds},
         {"vis_radar_vehicles", &S.radarVehicles}, {"vis_radar_waypoint", &S.radarWaypoint},
         {"vis_mm", &S.mm}, {"vis_mm_peds", &S.mmPeds}, {"vis_mm_vehicles", &S.mmVehicles},
-        {"vis_mm_hostile_only", &S.mmHostileOnly}, {"vis_mm_dead", &S.mmDead}, {"vis_mm_wrecks", &S.mmWrecks},
+        {"vis_mm_hostile_only", &S.mmHostileOnly}, {"vis_mm_dead", &S.mmDead}, {"vis_mm_wrecks", &S.mmWrecks}, {"vis_mm_police", &S.mmPolice},
         {"vis_info", &S.info}, {"vis_info_coords", &S.infoCoords}, {"vis_info_heading", &S.infoHeading},
         {"vis_info_speed", &S.infoSpeed}, {"vis_info_time", &S.infoTime}, {"vis_info_fps", &S.infoFps},
         {"vis_info_wanted", &S.infoWanted}, {"vis_info_counts", &S.infoCounts},
@@ -264,7 +264,7 @@ std::pair<int, std::string> pedInfo(uint64_t key, const Handle& sample) {
             {"Story Characters", STORY}, {"Player & Protagonists", STORY}, {"Celebrities & Cameos", STORY}};
         auto ci = kCats.find(c);
         if (ci != kCats.end()) cat = ci->second;
-        name = i18n::name("ped", m->name, models::prettyName(m->name));
+        name = peds::nameOf(key);  // the Ped Spawner's name for it
     }
     if (cat != ANIMAL && !engine::ped::isHuman(sample)) cat = ANIMAL;
     return g_pedInfo[key] = {cat, name};
@@ -379,7 +379,11 @@ bool hostile(const Handle& p, const Handle& me, double now) {
     return m && now - m->lastSeen < kHostileHold;
 }
 
+constexpr float kPoliceRange = 200.f;
+struct Officer { Handle h; float d; };
+std::vector<Officer> g_officers;  // Police Dots: the police around you, nearest first
 struct Scan {  // one look at everything around, a few at a time
+    std::vector<Officer> police;
     bool on = false;
     size_t ped = 0, veh = 0;
     float pedR = 0, vehR = 0;
@@ -394,6 +398,7 @@ void scanStart() {
     if (S.ped) pedR = float(S.pedDist);
     if (S.radar && S.radarPeds) pedR = std::max(pedR, radarRange());
     if (S.mm && S.mmPeds) pedR = std::max(pedR, kRanges[S.mmRange]);
+    if (S.mmPolice) pedR = std::max(pedR, kPoliceRange);
     if (S.info && S.infoCounts) pedR = std::max(pedR, float(S.pedDist));
     if (S.veh) vehR = float(S.vehDist);
     if (S.radar && S.radarVehicles) vehR = std::max(vehR, radarRange());
@@ -412,11 +417,13 @@ void scanPed(const Handle& p, const Handle& me, Vec3 at, double now) {
     e.h = p;
     e.d = engine::dist(ent::position(p), at);
     if (e.d > g_scan.pedR) return;
+    const bool dot = S.mmPolice && e.d <= kPoliceRange && engine::ped::isOfficer(p) && !engine::ped::isKilled(p);  // has a dot instead of a blip
+    if (dot) g_scan.police.push_back({p, e.d});
     const auto info = pedInfo(ent::model(p), p);
     e.cat = bodyguards::isBodyguard(p) ? GUARD : info.first;
     if (!S.pedCat[e.cat]) return;
     e.dead = engine::ped::isKilled(p);  // health too: killed peds often aren't flagged dead in this build
-    const bool forMap = mmP && e.d <= kRanges[S.mmRange] && (!e.dead || S.mmDead);
+    const bool forMap = mmP && !dot && e.d <= kRanges[S.mmRange] && (!e.dead || S.mmDead);
     if (!S.pedDead && e.dead && !forMap) return;
     e.inVeh = !e.dead && engine::ped::inAnyVehicle(p);
     e.name = info.second;
@@ -450,6 +457,8 @@ bool scanSome(double now) {  // true when this look is done
             std::sort(g_scan.peds.begin(), g_scan.peds.end(), nearer);
             std::sort(g_scan.mm.begin(), g_scan.mm.end(), nearer);
             std::sort(g_scan.vehs.begin(), g_scan.vehs.end(), nearer);
+            std::sort(g_scan.police.begin(), g_scan.police.end(), nearer);
+            g_officers.swap(g_scan.police);
             g_peds.swap(g_scan.peds);
             g_mmPeds.swap(g_scan.mm);
             g_vehs.swap(g_scan.vehs);
@@ -821,6 +830,10 @@ std::vector<KindMemo> g_kindMemo;  // vehicleKind(): each vehicle's kind, kept a
 int g_mmSizeMade = 100;             // the size the blips on the map were made with
 bool g_mmLeftoversDone = false, g_mmWarned = false, g_mmDirty = false;
 double g_mmNextWrite = 0;
+struct PoliceDot { Handle h; int blip = 0; bool car = false, wanted = false; };
+std::vector<PoliceDot> g_dots;      // Police Dots on the map now: an officer on foot, or a vehicle with officers in it
+bool g_dotsBlue = false;
+double g_dotsFlip = 0;
 constexpr int kMmMakePerSync = 6;   // new blips per scan (4 scans a second): no hitch when it's switched on
 constexpr size_t kMaxMm = 70;
 const uint32_t kPulse = util::joaat("blip_modifier_pulse_forever");
@@ -857,6 +870,7 @@ std::wstring mmFile() { return util::dataDir() + L"minimap_blips.txt"; }
 void mmWrite() {
     std::string t = util::fmt("%lu\n", (unsigned long)GetCurrentProcessId());
     for (const MapBlip& m : g_mm) t += util::fmt("%d\n", m.blip);
+    for (const PoliceDot& d : g_dots) t += util::fmt("%d\n", d.blip);
     util::writeFile(mmFile(), t);
     g_mmDirty = false;
 }
@@ -875,9 +889,67 @@ void mmLeftovers() {
     util::writeFile(mmFile(), util::fmt("%lu\n", (unsigned long)GetCurrentProcessId()));
 }
 
+// ---- Police Dots: the game's own person dot, red and blue in turn. They are moved every frame.
+constexpr uint32_t kDotStyle = 0x811F9939, kDotRed = 0x291894AD, kDotBlue = 0x2262B668;
+constexpr size_t kDotsMost = 40;
+void dotsClear() {
+    for (PoliceDot& d : g_dots) engine::blips::remove(d.blip);
+    g_dots.clear();
+    g_officers.clear();
+}
+bool dotOf(const Handle& h) {
+    for (const PoliceDot& d : g_dots) if (d.h == h) return true;
+    return false;
+}
+void dotsSync(double now) {
+    if (!engine::blips::available()) return;
+    if (!g_mmLeftoversDone) mmLeftovers();
+    for (PoliceDot& d : g_dots) d.wanted = false;
+    for (const Officer& o : g_officers) {
+        if (!ent::exists(o.h)) continue;
+        Handle h = engine::ped::inAnyVehicle(o.h) ? engine::ped::vehicleUsing(o.h) : Handle{};  // officers in one vehicle share its dot
+        const bool car = h.valid() && ent::exists(h);
+        if (!car) h = o.h;
+        PoliceDot* dot = nullptr;
+        for (PoliceDot& d : g_dots) if (d.h == h) { dot = &d; break; }
+        if (dot && dot->wanted) continue;
+        if (dot && !engine::blips::exists(dot->blip)) dot->blip = 0;  // the game took it: made again
+        if (!dot && g_dots.size() >= kDotsMost) continue;
+        if (!dot) { g_dots.push_back({h, 0, car, false}); dot = &g_dots.back(); }
+        dot->wanted = true;
+        if (dot->blip) continue;
+        dot->blip = engine::blips::addAt(ent::position(h), kDotStyle);
+        if (!dot->blip) { dot->wanted = false; continue; }
+        const float size = (car ? 1.4f : 1.f) * float(S.mmSize) / 100.f;
+        if (size != 1.f) engine::blips::setScale(dot->blip, size);
+        engine::blips::addModifier(dot->blip, g_dotsBlue ? kDotBlue : kDotRed);
+        g_mmDirty = true;
+    }
+    for (size_t i = 0; i < g_dots.size();) {
+        if (g_dots[i].wanted) { ++i; continue; }
+        engine::blips::remove(g_dots[i].blip);
+        g_dots[i] = g_dots.back();
+        g_dots.pop_back();
+        g_mmDirty = true;
+    }
+    if (g_mmDirty && now >= g_mmNextWrite) { mmWrite(); g_mmNextWrite = now + 5.0; }  // for a hot reload
+}
+void dotsFollow(double now) {
+    const bool flip = now >= g_dotsFlip || now < g_dotsFlip - 1.0;
+    if (flip) { g_dotsFlip = now + 0.5; g_dotsBlue = !g_dotsBlue; }
+    for (PoliceDot& d : g_dots) {
+        if (!d.blip || !ent::exists(d.h)) continue;
+        engine::blips::moveTo(d.blip, ent::position(d.h));
+        if (!flip) continue;
+        engine::blips::removeModifier(d.blip, g_dotsBlue ? kDotRed : kDotBlue);
+        engine::blips::addModifier(d.blip, g_dotsBlue ? kDotBlue : kDotRed);
+    }
+}
+
 void mmClear() {
     for (MapBlip& m : g_mm) engine::blips::remove(m.blip);
-    const bool had = !g_mm.empty();
+    const bool had = !g_mm.empty() || !g_dots.empty();
+    dotsClear();
     g_mm.clear();
     g_mmRefused.clear();
     g_kindMemo.clear();
@@ -972,7 +1044,7 @@ void mmSync(double now) {
         int n = 0;
         for (const VehEntry& e : g_vehs) {
             if (e.d > range || n >= S.mmMaxVehs) break;
-            if (e.h == mine) continue;
+            if (e.h == mine || dotOf(e.h)) continue;
             const int kind = vehicleKind(e, me, now);
             if (kind == MK_SKIP || (kind == MK_WRECK && !S.mmWrecks)) continue;
             want(e.h, kind, e.cat);
@@ -1121,7 +1193,7 @@ void drawInfo(Vec3 me, const Handle& player) {
         ui::text(lines[i], x + ui::PX(10), y + pad * 0.5f + line * (float(i) + 0.5f), size, alpha(0xFFFFFFFF, a), 0);
 }
 
-bool anyOn() { return S.ped || S.veh || S.wp || S.ch || S.radar || S.info || S.mm; }
+bool anyOn() { return S.ped || S.veh || S.wp || S.ch || S.radar || S.info || S.mm || S.mmPolice; }
 std::vector<std::string> names(const char* const* a, int n) { return std::vector<std::string>(a, a + n); }
 }  // namespace
 
@@ -1168,7 +1240,7 @@ void dumpMinimap() {
 
 void reset() {
     const bool had = anyOn() || S.hideCapture;
-    S.ped = S.veh = S.wp = S.ch = S.radar = S.info = S.mm = false;
+    S.ped = S.veh = S.wp = S.ch = S.radar = S.info = S.mm = S.mmPolice = false;
     mmClear();
     if (S.hideCapture) { S.hideCapture = false; ui::hideFromCapture(false); }
     g_peds.clear();
@@ -1185,14 +1257,13 @@ void tick(double now) {
         g_frames = 0;
         g_fpsSince = now;
     }
-    if (!S.mm && !g_mm.empty()) mmClear();
+    if ((!S.mm && !g_mm.empty()) || (!S.mmPolice && !g_dots.empty())) mmClear();  // what stays on is back with the next look
     // Once per load, 10 s in (in game, past loading): blips a copy unloaded by a hot reload left on the map.
     static const double loadedAt = now;
     if (!g_mmLeftoversDone && now - loadedAt > 10.0 && engine::world::player().valid()) {
         if (util::fileExists(mmFile()) && engine::blips::available()) mmLeftovers();
         g_mmLeftoversDone = true;
     }
-    if (!anyOn()) return;
     const Handle me = engine::world::player();
     if (!me.valid() || me != g_lastPlayer || ent::isDead(me)) {
         g_lastPlayer = me;
@@ -1205,12 +1276,17 @@ void tick(double now) {
         return;
     }
     if (g_readySince < 0) g_readySince = now;
-    if (now - g_readySince < kSettle) return;
+    if (now - g_readySince < kSettle || !anyOn()) return;
     if (now >= g_nextScan) {
         g_nextScan = now + 0.4;
         if (!g_scan.on) scanStart();
     }
+    if (S.mmPolice && !g_dots.empty()) dotsFollow(now);
     if (scanSome(now)) {
+        if (S.mmPolice) {
+            if (ui::hidden() && !S.showInClean) mmClear();
+            else dotsSync(now);
+        }
         if (S.mm) {
             if (ui::hidden() && !S.showInClean) mmClear();  // Clean Recording Mode: off the map too
             else mmSync(now);
@@ -1241,7 +1317,10 @@ int buildMenu() {
 
     const int pedM = ui::create("Ped ESP");
     ui::get(pedM)
-        .toggle("Show Peds", &S.ped, "Boxes, labels and health over the peds around you that pass the filters below.", sv)
+        .toggle("Show Peds", &S.ped, "Boxes, labels and health over the peds around you that pass the filters below.", [] {
+            save();
+            if (S.ped && S.pedHostileOnly) util::notify("Only Hostile is on: you only see people who are fighting you");
+        })
         .integer("Max Distance", &S.pedDist, 10, 2000, 10, "%d m", "Peds farther than this aren't drawn. The game "
                                                                   "only loads peds within a few hundred metres "
                                                                   "anyway.", sv)
@@ -1370,6 +1449,7 @@ int buildMenu() {
     ui::get(radarM)
         .toggle("Game Minimap Blips", &S.mm, "The peds and vehicles around you as blips on the game's own minimap and pause map.", sv).exp()
         .link("Game Minimap Settings", mmM, "What gets a blip, how far, how many, and how they look.")
+        .toggle("Police Dots", &S.mmPolice, "Police near you flash red and blue on the map. A car with police in it is one bigger dot.", sv)
         .toggle("Overlay Radar", &S.radar, "Kerosene's own square radar, drawn over the game.", sv)
         .link("Overlay Radar Settings", radarOvM, "Position, size, range, rotation and what it shows.");
 
@@ -1456,6 +1536,19 @@ void forPeds(std::function<void(const PedFlags&)> cb) {
     }
 }
 bool pedEspOn() { return S.ped; }
+bool ownBlip(int blip) {  // one Game Minimap Blips made
+    for (const MapBlip& m : g_mm) if (m.blip == blip) return true;
+    for (const PoliceDot& d : g_dots) if (d.blip == blip) return true;
+    return false;
+}
+int policeDots(int* cars, int* officers) {  // for the lab check route_police
+    if (cars) { *cars = 0; for (const PoliceDot& d : g_dots) *cars += d.car; }
+    if (officers) *officers = int(g_officers.size());
+    int there = 0;
+    for (const PoliceDot& d : g_dots) there += engine::blips::exists(d.blip);
+    return there;
+}
 int pedEspRange() { return S.pedDist; }
 
 }  // namespace visuals
+

@@ -85,14 +85,14 @@ void becomeLead(int want) {
     const char* to = want ? "Jason" : "Lucia";
     const bool model = game::transformed();
     if (!model && game::lead() == want) {
-        if (wearlook::active() && game::leadOfModel(wearlook::model()) >= 0) {  // an earlier Become left the other lead's look on
+        if (wearlook::active()) {  // someone's look is on them: off, and their own clothes back
             std::string who;
-            wearlook::takeOff(&who);
+            if (wearlook::takeOff(&who) < 0) return;  // it said why
             return util::notify(i18n::tr("You're %s, as yourself again").c_str(), i18n::tr(to).c_str());
         }
         return util::notify(i18n::tr("You're already %s").c_str(), i18n::tr(to).c_str());
     }
-    if (!model && wearlook::active() && game::leadOfModel(wearlook::model()) >= 0) {
+    if (!model && wearlook::active() && (game::leadOfModel(wearlook::model()) >= 0 || game::swappedFrom() == want)) {  // or Match Body made you the other lead for this look
         // the lead you are wears the other lead's look (Wear Their Look on "Become Jason" before 0.13.1): off before the swap
         std::string who;
         if (wearlook::takeOff(&who) < 0) util::log("become %s: the other lead's look didn't come off yet; swapping anyway", to);
@@ -125,7 +125,10 @@ void becomeModel(uint64_t key, const std::string& label, int look) {
     if (animals::controlling()) animals::becameAnimal(game::me());
 }
 void become(uint64_t key, const std::string& label) {
-    jobs::post(util::fmt("Changing model to %s", label.c_str()).c_str(), [key, label] { becomeModel(key, label, 0); });
+    jobs::post(util::fmt("Changing model to %s", label.c_str()).c_str(), [key, label] {
+        if (const int asLead = game::leadOfModel(key); asLead >= 0) return becomeLead(asLead);  // yourself, not a look of your own model
+        becomeModel(key, label, 0);
+    });
 }
 
 // Restore Original Character: the row and its hotkey (a job, as every change of the ped you control).
@@ -414,6 +417,7 @@ void buildSavedNpcs() {
                  "nearest) with their model and exact outfit, in the first free slot of %d.", wardrobe::savedNpcSlots()), [] { saveNpcTo(0, false); });
         m.action("Save NPC Inspector's Ped", "Save the ped selected in the NPC Inspector, with their model and exact "
                  "outfit, in the first free slot.", [] { saveNpcTo(0, true); });
+        wardrobe::clothesOnlyRow(m);  // the Wardrobe's Clothes Only switch: saved NPCs are outfits too
         const int used = savedNpcCount(true);
         if (!used) {
             m.info("No Saved NPCs", "Save someone with one of the two rows above. They're kept between game sessions.",
@@ -485,9 +489,10 @@ void readSavedLooks() {
         if (util::trim(value) != "1" || dot == std::string::npos || dot == 0 || dot + 1 >= key.size()) continue;
         char* end = nullptr;
         SavedLook l;
-        l.model = strtoull(key.substr(0, dot).c_str(), &end, 16);
+        const std::string model = key.substr(0, dot), index = key.substr(dot + 1);
+        l.model = strtoull(model.c_str(), &end, 16);
         if (!end || *end) continue;
-        l.index = int(strtol(key.substr(dot + 1).c_str(), &end, 10));
+        l.index = int(strtol(index.c_str(), &end, 10));
         if (!end || *end || !l.model || l.index < 0) continue;
         if (std::find(g_savedLooks.begin(), g_savedLooks.end(), l) == g_savedLooks.end()) g_savedLooks.push_back(l);
     }
@@ -1038,3 +1043,4 @@ void spawnNamed(const std::string& nameOrKey) {
 }
 
 }  // namespace peds
+

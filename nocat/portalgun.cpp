@@ -6,8 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+namespace nocat::powershare { bool theirs(const Entity& e); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp: 0 people, 1 vehicles
-namespace player { void launch(const Ped& p, Vector3 v); void steady(const Ped& p, bool on); }  // patch.py: Super Jump's flight, from any speed
+namespace player { void launch(const Ped& p, Vector3 v); void steady(const Ped& p, bool on); }  // in src/: Super Jump's flight, from any speed
 namespace nocat::portalfx { bool oval(int which, const Vector3& at, const Vector3& right, const Vector3& up, float halfWide, float halfHigh); void hide(int which); void tick(double now); }
 namespace nocat { void lookAt(float heading, float pitch); float cameraHeading(); float cameraPitch(); bool aiming(); float frameTime(float wall); }  // aimcam.cpp
 namespace nocat::gunname { void set(bool portal); }  // gunname.cpp
@@ -247,7 +248,7 @@ void others(double now, float dt, const Entity& mover, const Ped& me) {  // peop
         for (int kind = 0; kind < 2; ++kind) {
             const int n = std::clamp(nocatAll(kind, all, 1024), 0, 1024);
             for (int i = 0; i < n && found.size() < 16; ++i) {
-                if (all[i] == mover || all[i] == me || !game::exists(all[i])) continue;
+                if (all[i] == mover || all[i] == me || !game::exists(all[i]) || nocat::powershare::theirs(all[i])) continue;
                 const Vector3 c = game::coords(all[i]);
                 if (game::dist(c, g_door[0].at) > 9.f && game::dist(c, g_door[1].at) > 9.f) continue;
                 if (!kind && yes(PED::IS_PED_IN_ANY_VEHICLE(all[i], FALSE, FALSE, FALSE))) continue;

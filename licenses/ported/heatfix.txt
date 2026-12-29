@@ -1,0 +1,1 @@
+Kerosene's own Heat page (src/heat.cpp, Gamen0ut's pull request #62, MIT, https://github.com/ACDevkit/Kerosene), changed by us. No code from anyone else.

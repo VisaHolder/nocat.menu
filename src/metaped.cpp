@@ -115,6 +115,16 @@ const Named kAccessories[] = {
     {0x6D7004FEu, "altlights"}, {0x3E433B5Fu, "proxylights"}, {0xEF9F3DC2u, "wings"}, {0x46B0D46Fu, "altwings"},
     {0x25EDE02Au, "proxywings"}, {0xBF718B3Au, "wraps"}, {0xD2F55047u, "altwraps"}, {0x398A31B5u, "proxywraps"},
 };
+// Things to wear in categories the game's table has no name for. In the game's own files every model in these is one: no skin,
+// hair or body part is filed there. (nocat: without the source's underwear-like ones.)
+const Named kGear[] = {
+    {0xAA762282u, "glasses"}, {0x192E2C0Bu, "bracelet"}, {0xCB9390D3u, "belt gear"}, {0xF964BFB7u, "name tag"},
+    {0xB1B19590u, "grills"}, {0xC612EE21u, "anklet"}, {0x62835DE4u, "armor"}, {0x30A19102u, "body chain"},
+    {0xCC2298F7u, "piercing"}, {0x0F327CC6u, "piercing"}, {0xDF1E409Bu, "piercing"}, {0x93D0787Eu, "piercing"},
+    {0x3F69BB8Eu, "piercing"}, {0xC003799Bu, "piercing"}, {0x5C2426FAu, "piercing"}, {0xB0BE5649u, "cap"},
+    {0xA618C5C9u, "dressing"}, {0x5438003Cu, "headband"}, {0x0BEFAAF4u, "holster"}, {0xE6D5B700u, "gun strap"},
+    {0x25584DB6u, "helmet camera"}, {0xD26C92CCu, "cape"},
+};
 // The body: two layers under the clothes. Jason, Lucia and the ambient peds have basetops / basebottoms; the story and
 // cutscene models (cs_mandy...) have bodyuppers / bodylowers instead (0.10.0: in game, 2026-12-08, Take Off Everything
 // left Mandy dressed as "no body under its clothes"; her categories are in no category table, the names were found by
@@ -146,6 +156,82 @@ const Named kHair[] = {
     {0x864B03AEu, "hair"}, {0x7C3689DCu, "althair"}, {0xDCEE8C18u, "proxyhair"},
     {0x44D2709Fu, "beard"}, {0xB84DB493u, "altbeard"}, {0x85DC8364u, "proxybeard"},
 };
+// Slot names for display only: nothing decides by this table (0.14.x). Read from the per-model character kit files
+// (character_kits_streamed.rpf, one file per ped model), whose kit records give each kit's slot, and named by joaat:
+// the tattoo slots follow one pattern (tattoo + part + upr/lwr/ctr/full + lt/rt + frt/bck/out), in left and right
+// pairs. Slots whose names hold "hair" or "beard" are left out, as the own-hair check of Hair Color reads names.
+const Named kNamesOnly[] = {
+    {0xABB2213Bu, "tattooarmelbowlt"}, {0xFD51EE81u, "tattooarmelbowrt"}, {0x69057228u, "tattooarmlwrlt"},
+    {0xBBA335B4u, "tattooarmlwrltout"}, {0x7FEA21F5u, "tattooarmlwrrt"}, {0x5C4ADAC3u, "tattooarmlwrrtlt"},
+    {0x86CC072Bu, "tattooarmlwrrtout"}, {0x822A4D8Cu, "tattooarmshoulderlt"}, {0xB249C93Bu, "tattooarmshoulderrt"},
+    {0x2E3FF261u, "tattooarmsleevelt"}, {0x089B9D09u, "tattooarmsleevert"}, {0xC14BD9A6u, "tattooarmsleevertlt"},
+    {0x9AB1C4DEu, "tattooarmuprlt"}, {0x764D8A26u, "tattooarmuprltbck"}, {0xB9339A05u, "tattooarmuprltout"},
+    {0xF3A56B84u, "tattooarmuprrt"}, {0x6B3970A2u, "tattooarmuprrtlt"}, {0x0D9B4BC4u, "tattoobackctr"},
+    {0x0D1F1B4Du, "tattoobackfull"}, {0x8EC4F0AAu, "tattoobacklt"}, {0x0C401BC2u, "tattoobacklwr"},
+    {0x25C3FBE2u, "tattoobacklwrctr"}, {0x78925E45u, "tattoobackmidlt"}, {0xDB2820CBu, "tattoobackmidrt"},
+    {0xE85F0996u, "tattoobackrt"}, {0x13090C0Cu, "tattoobackupr"}, {0x980C20E1u, "tattoobackuprctr"},
+    {0x2EFC9CDCu, "tattoobackuprlt"}, {0x7054A1BBu, "tattoobackuprrt"}, {0xB7E33546u, "tattoobodyfull"},
+    {0x34E67252u, "tattoobodyrt"}, {0x9F28E232u, "tattoobuttrt"}, {0x28286D14u, "tattoochestctr"},
+    {0x69DABB8Bu, "tattoochestfull"}, {0x16AF092Eu, "tattoochestlt"}, {0x68A2BD50u, "tattoochestrt"},
+    {0x3E31B83Cu, "tattoocollarctr"}, {0x42266C96u, "tattoocollarfull"}, {0x5969339Cu, "tattoocollarlt"},
+    {0x0FE62D1Bu, "tattoocollarrt"}, {0x61CBF41Fu, "tattooface"}, {0xEDA11C9Au, "tattoofacebrowctr"},
+    {0xEC45046Eu, "tattoofacebrowlt"}, {0xA34E73FAu, "tattoofacebrowrt"}, {0x60DB1BB0u, "tattoofacecheeklt"},
+    {0x76A6DA77u, "tattoofacecheekrt"}, {0x38E8FA91u, "tattoofacecheekrtlt"}, {0xD9BEBEF6u, "tattoofacechin"},
+    {0x24F902A2u, "tattoofaceearltfrt"}, {0x8CF610FCu, "tattoofaceearrtfrt"}, {0x419601B4u, "tattoofaceforehead"},
+    {0x81454A90u, "tattoofaceforeheadlt"}, {0xF969C61Bu, "tattoofaceforeheadrt"}, {0x9D7FC81Cu, "tattoofacefull"},
+    {0x88276B28u, "tattoofacejawlt"}, {0x3C24A7CBu, "tattoofacejawrt"}, {0x675A069Fu, "tattoofacejawrtlt"},
+    {0x87CC5B32u, "tattoofacelt"}, {0xEB0BACEEu, "tattoofacelwr"}, {0x44DDCA4Au, "tattoofacert"},
+    {0x5718FEDFu, "tattoofacetemplelt"}, {0x7BB43CD5u, "tattoofacetemplert"}, {0xD094F77Eu, "tattoofacetemplertlt"},
+    {0xF13CC158u, "tattoofeetlt"}, {0xB9AA0034u, "tattoofeetrt"}, {0xF97FA983u, "tattooforehead"},
+    {0x8111ACBDu, "tattoohandfingerslt"}, {0xD75A045Fu, "tattoohandfingersrt"}, {0x1509EAFFu, "tattoohandlt"},
+    {0xB28D1F1Au, "tattoohandrt"}, {0x25FB1905u, "tattoohandrtlt"}, {0xBEFEC37Cu, "tattooheadbck"},
+    {0xEB4099EEu, "tattooheadfull"}, {0x1F5890A9u, "tattoohiplt"}, {0x413DA039u, "tattooleglwrlt"},
+    {0x6594D21Du, "tattooleglwrltbck"}, {0x509345D4u, "tattooleglwrrt"}, {0xBEF4A1E0u, "tattooleglwrrtbck"},
+    {0x5939FFE0u, "tattooleglwrrtout"}, {0x75EB5122u, "tattoolegsleevelt"}, {0x012A53DEu, "tattoolegsleevert"},
+    {0x66DFDB06u, "tattooleguprlt"}, {0x63E686B7u, "tattooleguprltfrt"}, {0xED13B364u, "tattooleguprrt"},
+    {0xB0EA2A38u, "tattooleguprrtfrt"}, {0x18C93ACDu, "tattooleguprrtltbck"}, {0x9410E79Cu, "tattooleguprrtout"},
+    {0xD24982FDu, "tattooneckbck"}, {0x12926679u, "tattooneckctr"}, {0xF1BA7686u, "tattooneckfull"},
+    {0x44EB5200u, "tattoonecklt"}, {0x399FB475u, "tattooneckrt"}, {0xA87A2E0Fu, "tattooribslt"},
+    {0x302A6AD5u, "tattooribsrt"}, {0x399A9C28u, "tattoostomach"}, {0x5CFB929Bu, "tattoostomachctr"},
+    {0x1F1E163Bu, "tattoostomachlt"}, {0xFDE1C3B3u, "tattoostomachrt"}, {0xD37F7931u, "tattootorsoctr"},
+    {0xCDD20C03u, "tattootorsofrt"}, {0xE9E4A2EBu, "tattootorsofull"}, {0xC7950F0Fu, "tattootorsolt"},
+    {0xD5CF893Bu, "tattootorsort"}, {0x97D58B97u, "tattoowristlt"}, {0xFD866D63u, "tattoowristltout"},
+    {0xB3024C9Fu, "tattoowristrt"}, {0xC612EE21u, "anklets"}, {0x30A19102u, "bodychains"},
+    {0x2A7A13A4u, "bodygenitals"}, {0xC8BC4E01u, "bodygenitals2"}, {0x560BFB65u, "bodynipples"},
+    {0xDC6B933Bu, "bodynipples2"},
+    {0x800930D2u, "bodypiercings"}, {0x908852AFu, "bodysuit"}, {0x192E2C0Bu, "braceletleft"}, {0xF693CF81u, "chops"},
+    {0x670E0AE9u, "chopscolor"}, {0xE80110B6u, "collars"}, {0x5C61768Fu, "dirtapron"}, {0xB2E7C4A5u, "genitals"},
+    {0x0BEFAAF4u, "holsterswaist"}, {0x83973CBAu, "makeupblush"}, {0x0242A48Fu, "makeupbrows"},
+    {0xD45CC3CEu, "makeupfacefull"}, {0x637BC818u, "makeuplashes"}, {0xB451C220u, "makeuplashescolor"},
+    {0x1A19EE85u, "mustache"}, {0x9B1A6338u, "mustachecolor"}, {0xB1B19590u, "teethaccs"}, {0xC9469A2Bu, "toenails"},
+    // The "?" entries of research/wardrobe/metaped_categories.txt (settings.zmt's category table): the alt and proxy of
+    // a slot named, and slots named by their NPC pieces' drawables (specssquare, beltattachmentpolice, tapepasties), each
+    // family whole (plain, alt, proxy). armorloadout (and its alt and proxy) is left out: Body Armor's part matching
+    // (wear_parts.h) reads slot names, so naming it would change which pieces replace one another.
+    {0x2E012B8Eu, "altholsterswaist"}, {0xD20D04A5u, "proxyholsterswaist"}, {0xDBD1BC65u, "altanklets"},
+    {0x70D18ACEu, "proxyanklets"}, {0xFEF08772u, "altteethaccs"}, {0xE01B6F85u, "proxyteethaccs"},
+    {0xAA762282u, "specs"}, {0x429C8851u, "altspecs"}, {0xC783FBDCu, "proxyspecs"}, {0xCB9390D3u, "beltattachments"},
+    {0xB4D1B198u, "altbeltattachments"}, {0x499877B7u, "proxybeltattachments"}, {0xB4489362u, "tapes"},
+    {0xD274D9B8u, "alttapes"}, {0x9B85576Fu, "proxytapes"},
+    // Body shape: each slot one body-shape control, its pieces the control's settings. Named "bodyshape" + the
+    // control, checked in game on Lucia
+    // (weightthigh, weightcalf, upperthighwidth, breastchestheight, breastchestvolume).
+    {0x3CB669D0u, "bodyshapebicepvolume"}, {0xE740422Fu, "bodyshapebreastchestheight"},
+    {0xE52A2D00u, "bodyshapebreastchestvolume"}, {0x7BEA1930u, "bodyshapebreastlift"},
+    {0xE6DDD8D7u, "bodyshapebreastspacing"}, {0xFC5DB08Du, "bodyshapehipheight"}, {0x0FB7213Cu, "bodyshapemuscle"},
+    {0x89082BAEu, "bodyshapemusclearmupper"}, {0xFABD7980u, "bodyshapemuscleback"},
+    {0x8B6ED8A8u, "bodyshapemusclebelly"}, {0xF40F8855u, "bodyshapemusclebreastchest"},
+    {0x127BFC6Au, "bodyshapemusclebutt"}, {0x3D021A99u, "bodyshapemusclecalf"}, {0x209F6D73u, "bodyshapemuscleforearm"},
+    {0x19E080D1u, "bodyshapemusclehipwidth"}, {0x0D1E1E17u, "bodyshapemuscleneck"},
+    {0xFEC9C3CDu, "bodyshapemuscleobliques"}, {0x4267DD15u, "bodyshapemuscleshoulder"},
+    {0x90DCC65Au, "bodyshapemusclethigh"}, {0x1BF7ABF8u, "bodyshapeupperthighwidth"}, {0x2F4A4518u, "bodyshapeweight"},
+    {0x6A110F78u, "bodyshapeweightarmupper"}, {0x472D14AFu, "bodyshapeweightback"},
+    {0x79E3B7FCu, "bodyshapeweightbelly"}, {0xA0247E2Du, "bodyshapeweightbreastchest"},
+    {0x767601EEu, "bodyshapeweightbutt"}, {0xB9CB66E9u, "bodyshapeweightcalf"}, {0x06ACE83Bu, "bodyshapeweightforearm"},
+    {0x6DD0C267u, "bodyshapeweighthipwidth"}, {0x455C2057u, "bodyshapeweightneck"},
+    {0xAF401FA6u, "bodyshapeweightobliques"}, {0xBD8B3095u, "bodyshapeweightshoulder"},
+    {0x5CD3731Au, "bodyshapeweightthigh"},
+};
 
 const Named* find(const Named* b, const Named* e, uint32_t h) {
     for (const Named* p = b; p != e; ++p) if (p->hash == h) return p;
@@ -161,6 +247,7 @@ std::string name(uint32_t h) {
     if (const Named* n = find(std::begin(kAccessories), std::end(kAccessories), h)) return n->name;
     if (const Named* n = find(std::begin(kBody), std::end(kBody), h)) return n->name;
     if (const Named* n = find(std::begin(kHair), std::end(kHair), h)) return n->name;
+    if (const Named* n = find(std::begin(kNamesOnly), std::end(kNamesOnly), h)) return n->name;
     return util::fmt("%08X", h);
 }
 
@@ -197,9 +284,18 @@ const uint8_t kNopSig[] = {0xC3};
 const uint8_t kResolveSig[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8};
 // One piece onto any ped (0.10.0): see the top of the file.
 constexpr uint64_t kKeyRva = 0x01A67930, kResidentRva = 0x019E4DD0, kRequestRva = 0x007A0E80;
+// ReleaseMetaPedAsset(key*): takes back one request for that key, and the pool of loaded parts it empties: a pointer to
+// {items, u32 item size, u32 how many fit, i32 in use}.
+constexpr uint64_t kReleaseRva = 0x00C3C670, kPartPoolRva = 0x078A94E8;
+const uint8_t kReleaseSig[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x83, 0x39, 0x00, 0x0F, 0x84, 0x4B, 0x01, 0x00, 0x00,
+                               0x48, 0x89, 0xCE, 0x48, 0x8D, 0x4C, 0x24, 0x28, 0x48, 0x89, 0xF2};
+double g_noRoomAt = -1;
+constexpr int kPartsLeft = 128;  // left for the game itself: with none free its next ped crashes it
 constexpr uint32_t kModelInfoOff = 0x20, kGenderOff = 0x264, kGenderOther = 0xF6A70676u;
 constexpr uint64_t kRemoveItemRva = 0x019E50C0;  // RemoveMetaPedItem(u32 ecs handle, u32 item, u32 hide proxy 0)
 const uint8_t kRemoveItemSig[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x44, 0x89, 0xC3, 0x89, 0xD6, 0x89, 0xCD, 0xE8};
+constexpr uint64_t kOutfitRva = 0x01143140;  // an outfit handle's record: +4 count, +8 {item, variant}[] (0x279EBA5C6B88DD2F reads it so)
+const uint8_t kOutfitSig[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3D, 0x6B, 0x29, 0x75, 0x06, 0x89, 0xCE};
 constexpr uint32_t kItemOff = 0x50, kRecordOff = 0x08, kRecordScan = 0x20;
 const uint8_t kKeySig[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x44, 0x89, 0xC0, 0x44, 0x89, 0xC5,
                            0x89, 0x11, 0x44, 0x89, 0x49, 0x04, 0x66, 0xC7, 0x41, 0x09};
@@ -231,6 +327,7 @@ using FillFn = uint64_t(__fastcall*)(uint32_t, uint64_t, const uint32_t*, uint64
 using BuildFn = uint8_t(__fastcall*)(uint32_t, uint8_t, const Delegate*, const Delegate*);
 using KeyFn = uint8_t*(__fastcall*)(uint8_t*, uint32_t, uint32_t, uint32_t);
 using ResidentFn = uint8_t(__fastcall*)(const uint8_t*);
+using ReleaseFn = void(__fastcall*)(const uint8_t*);
 using RequestFn = void*(__fastcall*)(uint8_t*, const uint8_t*, uint32_t, const float*, const Delegate*, const Delegate*);
 using RemoveItemFn = void(__fastcall*)(uint32_t, uint32_t, uint32_t);
 
@@ -319,7 +416,7 @@ bool check() {
     if (pe < 0x40 || pe > 0x1000 || !readable(g_base + pe, 0x60)) { g_why = "game image unreadable"; return false; }
     memcpy(&stamp, reinterpret_cast<const void*>(g_base + pe + 8), 4);
     memcpy(&size, reinterpret_cast<const void*>(g_base + pe + 0x18 + 0x38), 4);
-    if (stamp != KEROSENE_GAME_BUILD || size != kImageSize) { g_why = "needs game build 1.0.2.1"; return false; }
+    if (stamp != KEROSENE_GAME_BUILD || size < kImageSize) { g_why = "needs game build 1.0.2.1"; return false; }
     const bool okResolve = sameLogged("resolve", kResolveRva, kResolveSig, sizeof kResolveSig);
     const bool okMeta = sameLogged("meta", kMetaRva, kMetaSig, sizeof kMetaSig);
     const bool okRemove = sameOrDetoured("remove", kRemoveRva, kRemoveSig, sizeof kRemoveSig, 10);
@@ -429,6 +526,19 @@ int guardedRebuild(uint64_t ped, const Ped* pedRef, int* step) {
         return -1;
     }
 }
+int guardedOutfit(uint32_t handle, uint32_t* out, uint32_t max) {
+    NC_TRY {
+        const uint64_t rec = reinterpret_cast<uint64_t(__fastcall*)(uint32_t)>(g_base + kOutfitRva)(handle);
+        if (!rec) return 0;
+        const uint32_t n = *reinterpret_cast<const uint32_t*>(rec + 4);
+        const uint32_t* list = *reinterpret_cast<const uint32_t* const*>(rec + 8);
+        if (!list || n > max) return 0;
+        for (uint32_t i = 0; i < n; ++i) out[i] = list[2 * i];
+        return int(n);
+    } NC_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
 bool guardedRemove(uint64_t ped, const Slice* s) {
     NC_TRY {
         reinterpret_cast<RemoveFn>(g_base + kRemoveRva)(ped, s, nullptr, kFlags);
@@ -489,6 +599,7 @@ int guardedWorn(uint64_t meta, Worn* out, uint32_t max) {
             w.cat = *reinterpret_cast<const uint32_t*>(def + kCatOff);
             const uint64_t rec = *reinterpret_cast<const uint64_t*>(entry + kRecordOff);
             if (!w.item || !readableIn(seen, rec, kRecordScan + 12)) continue;
+            if (*reinterpret_cast<const uint32_t*>(rec) == w.item) w.pack = *reinterpret_cast<const uint32_t*>(rec + 8);  // item, pack asked for, pack shown
             for (uint32_t o = 0; o <= kRecordScan; o += 4) {  // the key, checked: its item, and the 0xFF that ends every key
                 const uint8_t* k = reinterpret_cast<const uint8_t*>(rec + o);
                 uint32_t item = 0;
@@ -611,6 +722,27 @@ int guardedRequest(const uint8_t* key) {
     }
 }
 
+// false: a fault (nothing is given back for the rest of the session; what the game holds stays loaded).
+bool guardedRelease(const uint8_t* key) {
+    NC_TRY {
+        reinterpret_cast<ReleaseFn>(g_base + kReleaseRva)(key);
+        return true;
+    } NC_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+// How many more parts the game can hold, -1 when it can't be read.
+int guardedRoom() {
+    NC_TRY {
+        const uint64_t pool = *reinterpret_cast<const uint64_t*>(g_base + kPartPoolRva);
+        if (!readable(pool, 0x18)) return -1;
+        const int fit = *reinterpret_cast<const int*>(pool + 0x0C), used = *reinterpret_cast<const int*>(pool + 0x10);
+        return fit > 0 && fit < 0x20000 && used >= 0 && used <= fit ? fit - used : -1;
+    } NC_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 // The ped's object and its MetaPed object, looked up again every time (a ped can be rebuilt or deleted).
 bool objects(const Ped& p, uint64_t* ped, uint64_t* meta, std::string* why) {
     *ped = *meta = 0;
@@ -687,6 +819,16 @@ bool dress(const Ped& p, const std::vector<uint32_t>& items, std::string* why) {
     return true;
 }
 
+// The items an outfit handle holds (0x0E21C2761D0FB0EB gives one for a lead's kept outfit). Script thread.
+bool outfitItems(int handle, std::vector<uint32_t>* out) {
+    out->clear();
+    if (!check() || (uint32_t(handle) & 0xFFFF) == 0xFFFF || !same(kOutfitRva, kOutfitSig, sizeof kOutfitSig)) return false;
+    uint32_t items[128];
+    const int n = guardedOutfit(uint32_t(handle), items, 128);
+    if (n > 0) out->assign(items, items + n);
+    return n > 0;
+}
+
 // 0.13.1: p's look built again as a whole from what it wears now (see guardedRebuild); asynchronous.
 bool rebuild(const Ped& p, std::string* why) {
     if (!canDress(why)) return false;
@@ -750,6 +892,9 @@ bool canWear(std::string* why) {
 }
 
 bool pieceKey(const Ped& p, uint32_t item, PieceKey* out, std::string* why, uint32_t pack) {
+    // The Motocross Jerseys (Lucia's, Jason's) have no version in the default pack. Without one the game shows Lucia's cut
+    // for under the chest guard, open at the front and back, and neither stays on with the pants and boots: the whole one.
+    if ((item == 0x3C0B95D5u || item == 0x76151F48u) && (!pack || pack == 0x44E21C90u)) pack = 0x7374B376u;
     *out = PieceKey{};
     if (!canWear(why)) return false;
     uint64_t ped = 0, meta = 0;
@@ -775,14 +920,39 @@ int pieceLoaded(const PieceKey& k) {
     return guardedResident(key);
 }
 
+void noteAsked(const PieceKey& k);
+bool releasePiece(const PieceKey& k) {
+    static int ok = 0;
+    if (!canWear(nullptr)) return false;
+    if (!ok) ok = sameLogged("release", kReleaseRva, kReleaseSig, sizeof kReleaseSig) ? 1 : -1;
+    if (ok < 0) return false;
+    alignas(16) uint8_t key[16] = {};
+    memcpy(key, &k.lo, 8);
+    memcpy(key + 8, &k.hi, 4);
+    if (guardedRelease(key)) return true;
+    util::log("metaped: giving a piece back faulted; switched off");
+    ok = -1;
+    return false;
+}
+int partsRoom() { return canWear(nullptr) ? guardedRoom() : -1; }
+double noRoomAt() { return g_noRoomAt; }
 bool requestPiece(const PieceKey& k, std::string* why) {
     if (!canWear(why)) return false;
+    const int room = guardedRoom();
+    if (room >= 0 && room < kPartsLeft) {
+        g_noRoomAt = util::now();
+        static double said = -60;
+        if (util::now() - said > 10) said = util::now(), util::log("metaped: the game has room for %d more parts of looks: nothing more is asked for", room);
+        if (why) *why = "the game has no room for more clothes right now";
+        return false;
+    }
     alignas(16) uint8_t key[16] = {};
     memcpy(key, &k.lo, 8);
     memcpy(key + 8, &k.hi, 4);
     const int r = guardedRequest(key);
     if (r < 0) { if (why) *why = "the game's loader faulted (switched off for this session)"; util::log("metaped: request faulted; switched off"); return false; }
     if (!r && why) *why = "the game wouldn't load it";
+    if (r == 1) noteAsked(k);
     return r == 1;
 }
 
@@ -862,6 +1032,7 @@ bool dress(const Ped&, const std::vector<uint32_t>& items, std::string* why) {
     return true;
 }
 int simRebuilds = 0;
+bool outfitItems(int, std::vector<uint32_t>* out) { out->clear(); return false; }
 std::function<bool(const Ped&)> simRebuild;  // what the game's rebuild does in the simulator (a test can refuse or change the look)
 bool rebuild(const Ped& p, std::string* why) {
     if (!supported(why)) return false;
@@ -894,6 +1065,7 @@ bool remove(const Ped&, const std::vector<uint32_t>& cats, std::string* why) {
 int simLoadRequests = 2;
 std::map<uint32_t, int> simRequests;
 std::set<uint32_t> simNoKey;  // items the game has no key for on this body
+std::map<uint32_t, uint32_t> simPacks;  // item -> the pack it was last put on in (Worn::pack)
 std::set<uint32_t> simKeyless;  // items whose record holds no key (a story model's own pieces)
 std::set<uint32_t> simNoLoad;   // items the game takes requests for but never loads (0.12.0: NPC kit keys in game)
 bool worn(const Ped& p, std::vector<Worn>* out, std::string* why) {
@@ -906,6 +1078,7 @@ bool worn(const Ped& p, std::vector<Worn>* out, std::string* why) {
         w.def = c.def;
         w.item = c.def != c.cat ? uint32_t(c.def) : 0;  // simDefs holds the item; 0 stands for a body part
         if (w.item && !simKeyless.count(w.item)) { w.key.lo = w.item | (uint64_t(0x44E21C90u) << 32); w.key.hi = 0xFF0F0011u; w.key.gender = 1; w.keyAt = 0; }
+        if (const auto at = simPacks.find(w.item); w.item && at != simPacks.end()) w.pack = at->second;
         out->push_back(w);
     }
     return true;
@@ -928,26 +1101,85 @@ bool pieceKey(const Ped&, uint32_t item, PieceKey* out, std::string* why, uint32
     if (!supported(why)) return false;
     if (!item || simNoKey.count(item) || (pack && pack != 0x44E21C90u && simNoKey.count(pack)) ||
         ((!pack || pack == 0x44E21C90u) && simDefaultPackOnly.count(item))) { if (why) *why = "the game has no such piece for this body"; return false; }
-    out->lo = item;
+    out->lo = item | uint64_t(pack) << 32;
     out->hi = 0xFF0F0001u;
     out->gender = 1;
     return true;
 }
+// 0.14.1 (#317): keys asked for while no registered kit defined their item. In game the entry fails for good (state 7)
+// and each later request keeps it failed, so the piece never loads, even once its kit is registered. Tests clear it.
+std::set<uint32_t> simSpoiled;
 int pieceLoaded(const PieceKey& k) {
     if (simNoLoad.count(uint32_t(k.lo))) return 0;
     if (simUnregistered.count(uint32_t(k.lo))) return 0;  // as in game: the request is taken, the entry fails (state 7)
+    if (simSpoiled.count(uint32_t(k.lo))) return 0;
     auto it = simRequests.find(uint32_t(k.lo));
     return it != simRequests.end() && it->second >= simLoadRequests ? 1 : 0;
 }
+void noteAsked(const PieceKey& k);
+std::map<uint32_t, int> simHeld;  // requests the game still holds, per piece
+bool simNoRoom = false;           // the game is nearly full: it's asked for nothing more
+double g_noRoomAt = -1;
+bool releasePiece(const PieceKey& k) { --simHeld[uint32_t(k.lo)]; return true; }
 bool requestPiece(const PieceKey& k, std::string* why) {
     if (!supported(why)) return false;
+    if (simNoRoom) { g_noRoomAt = util::now(); if (why) *why = "the game has no room for more clothes right now"; return false; }
     ++simRequests[uint32_t(k.lo)];
+    ++simHeld[uint32_t(k.lo)];
+    noteAsked(k);
+    if (simUnregistered.count(uint32_t(k.lo))) simSpoiled.insert(uint32_t(k.lo));
     return true;
 }
+bool releasePiece(const PieceKey&) { return false; }
+int partsRoom() { return -1; }
+double noRoomAt() { return -1; }
 #endif
+
+// The game keeps a piece loaded for as long as a request for it isn't taken back, worn or not, and it holds 1,300 parts of
+// looks in all: after about a thousand different pieces in one session the next request crashed it. So each request is counted
+// here and taken back once the piece hasn't been asked for a while; what a ped wears the game holds by itself. Pieces only (key
+// type 1): a kit's requests are kept, its pieces need it.
+constexpr double kAskedKeep = 20.0;  // longer than any wait for a piece to load and go on
+struct Asked { PieceKey k; int n; double last; };
+std::vector<Asked> g_asked;
+int g_askedBack = 0;  // for the lab: requests taken back since the start
+void noteAsked(const PieceKey& k) {
+    if ((k.hi & 0xF) != 1) return;
+    for (Asked& a : g_asked)
+        if (a.k.lo == k.lo && a.k.hi == k.hi) { ++a.n; a.last = util::now(); return; }
+    g_asked.push_back({k, 1, util::now()});
+}
+void askedTick(double now) {
+    for (size_t i = 0; i < g_asked.size();) {
+        if (now - g_asked[i].last < kAskedKeep) { ++i; continue; }
+        const Asked a = g_asked[i];
+        g_asked.erase(g_asked.begin() + std::ptrdiff_t(i));
+        for (int n = 0; n < a.n && releasePiece(a.k); ++n) ++g_askedBack;
+    }
+}
+
+// The game crashes when a 65th piece goes on a ped: at 64 nothing more is asked for, also not a piece that would take another's
+// place, which is on beside it first. Tattoos aren't in that count: they're drawn into the skin, and Jason wears 69 with his.
+constexpr size_t kMostPieces = 80;  // 80 worn at once without a problem; more is untested
+bool g_noStop = false;  // the lab only: how many it really holds
+bool tattooCat(uint32_t c) {
+    const Named* const n = find(std::begin(kNamesOnly), std::end(kNamesOnly), c);
+    return n && !strncmp(n->name, "tattoo", 6);
+}
+bool full(const Ped& p, size_t less) {
+    std::vector<Component> on;
+    if (g_noStop || !look(p, &on, nullptr)) return false;
+    size_t tattoos = 0;
+    for (const Component& c : on) tattoos += tattooCat(c.cat);
+    return on.size() - tattoos >= 64 + less || on.size() >= kMostPieces + less;
+}
 
 bool wearPiece(const Ped& p, const PieceKey& k) {
     if (!k.lo || !game::exists(p)) return false;
+    if (full(p)) {
+        util::log("metaped: %016llX not put on: the ped wears 64 pieces already, all the game can hold", (unsigned long long)k.lo);
+        return false;
+    }
     return vh::invoke<BOOL>(kWearNative, p, k.lo, k.hi, TRUE) != FALSE;
 }
 void removePiece(const Ped& p, uint32_t item) {
@@ -968,6 +1200,8 @@ bool buildPart(uint32_t c) {
     return std::find(std::begin(built), std::end(built), c) != std::end(built);
 }
 bool hair(uint32_t c) { return find(std::begin(kHair), std::end(kHair), c) != nullptr; }
+bool gear(uint32_t c) { return find(std::begin(kGear), std::end(kGear), c) != nullptr; }
+std::string gearName(uint32_t c) { const Named* n = find(std::begin(kGear), std::end(kGear), c); return n ? n->name : ""; }
 bool listable(uint32_t c) { return covering(c) || accessory(c) || find(std::begin(kHair), std::end(kHair), c) != nullptr; }
 bool hasBody(const std::vector<uint32_t>& categories) {
     return (has(categories, kBaseTops) && has(categories, kBaseBottoms)) || (has(categories, kBodyUppers) && has(categories, kBodyLowers));

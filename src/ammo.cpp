@@ -151,14 +151,19 @@ bool g_busy = false;
 bool g_searchedOnce = false;    // this session's first search has been said
 double g_searchedAt = -1e9;     // when the last search ended
 
+uint64_t g_imageSize = kImageSize;  // this copy's own, never less than 1.0.2.1's
+void imageSizeOf(uintptr_t at) {
+    uint32_t pe = 0, size = 0;
+    if (read(at + 0x3C, &pe) && pe < 0x1000 && read(at + pe + 0x50, &size) && size > kImageSize) g_imageSize = size;
+}
 bool supported(bool loud) {
     if (getGameVersion() != KEROSENE_GAME_BUILD) {
         if (loud) util::notify("Remove All Ammo: needs game build 1.0.2.1");
         return false;
     }
-    if (!g_base) g_base = imageBase();
+    if (!g_base) { g_base = imageBase(); if (g_base) imageSizeOf(g_base); }
     uint64_t first = 0;  // the pistol class's first function must be in the game image
-    if (!g_base || !read(g_base + kPoolClasses[0], &first) || first < g_base || first >= g_base + kImageSize) {
+    if (!g_base || !read(g_base + kPoolClasses[0], &first) || first < g_base || first >= g_base + g_imageSize) {
         if (loud) util::notify("Remove All Ammo: the game's weapon data can't be read");
         g_base = 0;
         return false;
@@ -169,7 +174,7 @@ bool supported(bool loud) {
 // A pool object of any class: its first qword points into the game image. The owner and record checks decide.
 bool isSlot(uintptr_t v) {
     uint64_t q = 0;
-    return read(v, &q) && q >= g_base && q < g_base + kImageSize;
+    return read(v, &q) && q >= g_base && q < g_base + g_imageSize;
 }
 bool isAnchor(uintptr_t v) {  // an object of a class the search looks for
     uint64_t q = 0;

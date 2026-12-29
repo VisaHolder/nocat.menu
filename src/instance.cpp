@@ -67,7 +67,7 @@ bool attach() {
     if (g_shared) return true;
 #ifdef _WIN32
     wchar_t name[64];
-    swprintf(name, 64, L"Local\\Kerosene.Instance.%lu", GetCurrentProcessId());
+    swprintf(name, 64, L"Local\\nocat.menu.Instance.%lu", GetCurrentProcessId());
     g_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), name);
     if (!g_mapping) return false;
     g_shared = static_cast<Shared*>(MapViewOfFile(g_mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));

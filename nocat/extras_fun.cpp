@@ -6,21 +6,24 @@
 // Credits (all MIT): VISE (letilav0): the numbers of the vision, screen effect, breath and lightning natives, and the explosion types 9
 // and 33. Buzzacaro Menu's addons (Buzzacar0, "loucuras"): the names of the saucer's props how big a flamethrower's puffs
 // are, and the saucer's lamps. Riptide (Dev-gu): a jump flown by position, which blasts and lights show, waking a car before it is moved.
-// Kerosene (ACDevkit and contributors): the patterns the rest of the menu follows.
+// How the saucer flies: flightmath.h, with its own credits. Kerosene (ACDevkit and contributors): the patterns the rest of the menu follows.
 #include "seh.h"
 #include "kerosene.h"
+#include "powershare.h"
 #include "version.h"
+#include "flightmath.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
 #include "fastmem.h"
+#include "../ported/ported_flight.h"
 namespace nocat::ported { bool* quiet(); void visionRows(ui::Menu& m); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp: 0 peds, 1 vehicles
 namespace nocat::extrasm { bool byRoad(); }                // extras_more.cpp
 namespace nocat { bool aiming(); bool loaded(const engine::Handle& h); bool bone(const engine::Handle& h, int tag, const engine::Vec3& origin, engine::Vec3* out); float frameTime(float wall); }  // aimcam.cpp
-namespace player { void steady(const Ped& p, bool on); }  // player.cpp (patch.py): stays on their feet
-namespace player { void launch(const Ped& p, Vector3 v); void steady(const Ped& p, bool on); }  // patch.py: Super Jump's flight
+namespace player { void steady(const Ped& p, bool on); }  // player.cpp: stays on their feet
+namespace player { void launch(const Ped& p, Vector3 v); void steady(const Ped& p, bool on); }  // in src/: Super Jump's flight
 namespace nocat::wip { void hide(ui::Menu* only); }  // wip.cpp
 namespace nocat::extrasn2 {
 int buildFunMenu();
@@ -73,8 +76,8 @@ uint64_t base() {  // 0 on any other version of the game
 }
 
 struct Hit { Vector3 at, normal; Entity e; };
-bool cast(const Vector3& from, const Vector3& to, const Entity& ignore, Hit* out) {  // as extras_player.cpp
-    const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, -1, ignore, 7);
+bool cast(const Vector3& from, const Vector3& to, const Entity& ignore, Hit* out, int flags = -1) {  // as extras_player.cpp
+    const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, flags, ignore, 7);
     alignas(16) uint64_t hit[2] = {}, end[2] = {}, normal[2] = {}, ent[2] = {};
     const uint32_t state = vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, end, normal, ent, FALSE);  // GET_SHAPE_TEST_RESULT
     if (state != 2 || !(hit[0] & 0xFF)) return false;
@@ -132,9 +135,10 @@ bool friendly(const Ped& p) {
     const uint32_t who = uint32_t(PERSCHAR::VI_GET_PERSCHAR_CHARACTER_HASH(pc));
     return who == kJason || who == kLucia;
 }
+bool theirs(const Entity& e) { return nocat::powershare::theirs(e); }  // another player's: their own game does it
 bool storys(const Entity& e) { return !game::spawnedByKerosene(e) && uint32_t(ENTITY::GET_ENTITY_POPULATION_TYPE(e)) == 7u; }  // a mission's
 bool carFree(const Vehicle& v) {  // not yours, a story's, a train, or with a friend in it
-    if (!game::exists(v) || v == game::vehicle() || ours(v) || storys(v) || yes(ENTITY::IS_ENTITY_ATTACHED(v))) return false;
+    if (!game::exists(v) || v == game::vehicle() || theirs(v) || ours(v) || storys(v) || yes(ENTITY::IS_ENTITY_ATTACHED(v))) return false;
     const uint64_t key = game::modelOf(v);
     if (key && game::nativeOk(kTrain) && (vh::invoke<uint64_t>(kTrain, key) & 0xFF)) return false;
     for (int s = -1; s < 4; ++s) if (friendly(VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, s))) return false;
@@ -572,7 +576,7 @@ void wake(const Entity& car) {  // a parked car sleeps and ignores its speed unt
 struct Lift { Entity e; bool ped; float speed; double from, until, kicked; int end; bool chaos, beam; int health; bool down; Vector3 base{}; double last = 0; float up = 0; bool put = false; };
 std::vector<Lift> g_lifts;
 bool lift(const Entity& e, float speed, double secs, int end, bool chaos, bool beam) {
-    if (!game::exists(e) || g_lifts.size() >= 24) return false;
+    if (!game::exists(e) || theirs(e) || g_lifts.size() >= 24) return false;
     for (const Lift& l : g_lifts) if (l.e == e) return false;
     const bool ped = yes(ENTITY::IS_ENTITY_A_PED(e)), car = !ped && yes(ENTITY::IS_ENTITY_A_VEHICLE(e));
     if (ped ? friendly(e) || storys(e) || riding(e) : !car || !carFree(e)) return false;
@@ -707,6 +711,8 @@ void fadeTick(double now) {
 constexpr int kJet = 24;
 Glow g_jet[kJet];
 bool g_jetOn = false;
+Vector3 g_jetWay{};     // for the other players (powershare.cpp), as g_jetReach
+float g_jetReach = 0;
 double g_jetFrom = 0, g_jetBurn = 0;
 void jetOff(double fade) {
     if (!g_jetOn) return;
@@ -714,7 +720,7 @@ void jetOff(double fade) {
     g_jetOn = false;
 }
 bool mayBurn(const Entity& e) {
-    if (!game::exists(e) || ours(e) || storys(e) || yes(FIRE::IS_ENTITY_ON_FIRE(e))) return false;
+    if (!game::exists(e) || theirs(e) || ours(e) || storys(e) || yes(FIRE::IS_ENTITY_ON_FIRE(e))) return false;
     if (yes(ENTITY::IS_ENTITY_A_PED(e))) return !friendly(e);
     return yes(ENTITY::IS_ENTITY_A_VEHICLE(e)) && carFree(e);
 }
@@ -735,6 +741,8 @@ void jetTick(double now, const Ped& me) {
     if (met) reach = std::max(0.5f, game::dist(from, h.at));
     if (!g_jetOn) { g_jetOn = true; g_jetFrom = now; }
     reach = std::min(reach, 2.f + float(now - g_jetFrom) * 30.f);  // it shoots out, and doesn't just appear
+    g_jetWay = way;
+    g_jetReach = reach;
     const float deg = game::rotIsDegrees() ? 360.f / kTurn : 1.f, pitch = std::asin(std::clamp(way.z, -1.f, 1.f)), yaw = std::atan2(-way.x, way.y);
     const Vector3 rot = vec((pitch - kTurn * 0.25f) * deg, 0.f, yaw * deg);  // the flame's own "up" laid along the jet
     static const uint32_t torch = util::joaat("ent_amb_fire_torch"), fire = util::joaat("ent_amb_fire_bonfire");
@@ -777,6 +785,7 @@ void bolt(const Vector3& at) {
     if (game::nativeOk(kBolt)) vh::invoke<void>(kBolt, at);
     MISC::FORCE_LIGHTNING_FLASH();  // as World > Lightning Strike
     FIRE::ADD_EXPLOSION(at, 33, 1.f, TRUE, FALSE, 0.5f);
+    nocat::powershare::event(nocat::powershare::kBolt, at, 0, 0, 0, 0, 0);
     once("ent_amb_electric_sparks_lrg", at, 3.f);
     g_boltTo = at;
     g_boltShown = util::now() + 0.7;
@@ -839,7 +848,13 @@ void gunTick(double now, const Ped& me) {
             g_beamNext = now + 0.25;
             const Entity e = beamTarget();
             if (!e.valid()) refuse("Abduction Beam: nobody and no car there");
-            else lift(e, 5.f, g_beamTime, std::clamp(g_beamEnd, 0, 2), false, true);
+            else {
+                const bool far_ = theirs(e);  // another player's: their game lifts it
+                if (lift(e, 5.f, g_beamTime, std::clamp(g_beamEnd, 0, 2), false, true) || far_) {
+                    if (far_) g_beamNext = now + 1.0;
+                    nocat::powershare::event(nocat::powershare::kLift, game::coords(e), 250, 50, int(g_beamTime * 1000.f), int(far_) | 2, 0);
+                }
+            }
         }
     }
     if (g_flame) jetTick(now, me);
@@ -1021,14 +1036,18 @@ std::string bodyNow(const Ped& me) {  // for the tests' plots
 }
 
 bool g_hulk = false;
-// ---- the flying saucer: the game's own ship (ufo_ship_mission_proxy, the one in its alien cutscene) hung on a helicopter that the game flies as any other ----
+// ---- the flying saucer: the game's own ship (ufo_ship_mission_proxy, the one in its alien cutscene) hung on a helicopter whose engine stays off: flightmath.h flies it ----
 // Hung on, so it can't trail behind. The helicopter is see-through rather than hidden: hiding it hides what hangs on it. The light show
 // changes the colour of its own lamps. By day the ship is its twin with the lamps turned up, or it would be flat black: the game only shows it by night.
 struct UfoPart { Object o; int kind = 0; bool on = true, strong = false; };  // 0: the ship, 1: its twin for daytime, 3: the dome, 10 and up: the balls round the rim
-struct Ufo { bool on = false, making = false; Vehicle v; std::vector<UfoPart> parts; Ped you; double out = 0, beam = 0, flash = 0, burst = 0, beat = 0; int lit = 2, step = 0, lamps = -1, colour = -1; } g_ufo;
+struct Ufo { bool on = false, making = false; Vehicle v; std::vector<UfoPart> parts; Ped you; double out = 0, beam = 0, flash = 0, burst = 0, beat = 0; int lit = 2, step = 0, lamps = -1, colour = -1;
+    flightmath::Saucer fly; flightmath::Anchor place; flightmath::V3 sent, sentBefore, at; double last = 0, from = 0, still = 0, landBy = 0; float space = 0; bool known = false; } g_ufo;
 bool g_ufoShow = true, g_ufoExtra = true;
 const float g_ufoLamps[4] = {40.f, 400.f, 1500.f, 4000.f};  // GUESS: how strong its lamps go
 int g_ufoAsk = 0;
+bool g_ufoBeam = false;  // for the other players, as g_ufoLow
+bool g_ufoOurs = false;  // the metal saucer is in the picture: the game's ship and all on it are hidden
+float g_ufoLow = 0;
 Ped g_shown;  // whoever just got out: the game hides them with the helicopter for a moment longer
 double g_shownUntil = 0;
 std::vector<Entity> g_trash;  // what has to go, asked again until it has
@@ -1066,8 +1085,12 @@ void ufoPlace(Ufo& u, double now) {  // every frame: the helicopter see-through,
     const bool day = hour >= 6 && hour < 20;
     const bool twin = std::any_of(u.parts.begin(), u.parts.end(), [](const UfoPart& p) { return p.kind == 1 && game::exists(p.o); });
     const int ship = day && twin ? 1 : 0;
+    const bool ours = g_ufoOurs = g_ufoExtra && nocat::ported_flight::saucerSeen();
     for (int pass = 0; pass < 2; ++pass)  // the new one shown first, so there's always one
-        for (UfoPart& p : u.parts) if (p.kind < 3 && (p.kind == ship) == (pass == 0) && p.on != (p.kind == ship) && game::exists(p.o)) { p.on = p.kind == ship; ENTITY::SET_ENTITY_VISIBLE(p.o, p.on); }
+        for (UfoPart& p : u.parts) {
+            const bool want = p.kind == ship && !ours;
+            if (p.kind < 3 && (p.kind == ship) == (pass == 0) && p.on != want && game::exists(p.o)) { p.on = want; ENTITY::SET_ENTITY_VISIBLE(p.o, want); }
+        }
     static const int kColours[][3] = {{200, 225, 255}, {0, 0, 0}, {40, 110, 255}, {255, 30, 20}, {60, 255, 120}, {255, 255, 255}};
     const int colour = wild ? rand() % 6 : 0;
     if (g_ufoShow && colour != u.colour) {  // off from the start: never touched, as in the mission
@@ -1084,6 +1107,7 @@ void ufoPlace(Ufo& u, double now) {  // every frame: the helicopter see-through,
         if (p.strong != day && (day || p.strong) && game::nativeOk(kLampsStrong) && game::exists(p.o)) { p.strong = day; vh::invoke<void>(kLampsStrong, p.o, day ? 4000.f : 60.f); }  // or they're dark by day
         if (p.kind == 3) on = g_ufoExtra;
         else if (p.kind >= 10) on = g_ufoExtra && (!g_ufoShow || (wild ? rand() % 2 == 0 : (p.kind - 10 + u.step) % 4 != 0));  // a gap that runs round the rim
+        on = on && !ours;
         if (on == p.on || !game::exists(p.o)) continue;
         p.on = on;
         ENTITY::SET_ENTITY_VISIBLE(p.o, on);
@@ -1111,6 +1135,8 @@ void ufoOff() {
         Hit h;
         bool ground = cast(vec(c.x, c.y, c.z - 3.f), vec(c.x, c.y, c.z - 900.f), g_ufo.v, &h) && !(h.e == you);
         if (ground) z = h.at.z; else ground = game::groundZ(c, &z);
+        alignas(16) float sea[4] = {};
+        if (yes(WATER::GET_WATER_HEIGHT(c, reinterpret_cast<Any>(sea))) && std::isfinite(sea[0]) && sea[0] < c.z && (!ground || sea[0] > z)) { z = sea[0]; ground = true; }  // on the water, not on its bed
         util::log("ufo: left %.0f m up: ground %s", double(ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(you, TRUE)), ground ? util::fmt("%.0f m below", double(c.z - z)).c_str() : "not found");
         if ((inIt || yes(ENTITY::IS_ENTITY_IN_AIR(you))) && ground) {  // set down on the ground
             game::teleport(you, vec(c.x, c.y, z + 1.f));
@@ -1123,6 +1149,7 @@ void ufoOff() {
     unshield(kUfoShield);
     ufoParts(g_ufo);
     g_ufo = Ufo{};
+    g_ufoOurs = false;
 }
 bool roomAbove(const Ped& me) {  // 14 m wide, 12 m up
     const Vector3 c = game::coords(me);
@@ -1135,21 +1162,28 @@ bool roomAbove(const Ped& me) {  // 14 m wide, 12 m up
     return true;
 }
 void ufoStart() {
-    if (g_ufo.on) return ufoOff();
+    if (g_ufo.on) {  // it comes down softly and lets you out; pressed again: at once
+        if (g_ufo.fly.landing) return ufoOff();
+        g_ufo.fly.landing = true;
+        g_ufo.landBy = util::now() + 12.0;
+        return;
+    }
     const Ped me = game::me();
     if (g_ufo.making || !alive(me) || !need(kAttach, "Fly a UFO")) return;
     if (riding(me) || otherMode()) return util::notify("Be on foot first");
-    if (!roomAbove(me)) return util::notify("No room above you: go somewhere open");
+    if (!roomAbove(me)) { util::log("ufo: no room above you"); return util::notify("No room above you: go somewhere open"); }
     const int ask = ++g_ufoAsk;
+    if (g_ufoExtra) nocat::ported_flight::saucerSoon();
     g_ufo.making = jobs::post("Calling the saucer", [ask, me] {
         Ufo u;
         const Vector3 c = game::coords(me), at = vec(c.x, c.y, c.z + 14.f);
         for (const char* n : {"buzzard", "maverick", "swift", "volatus"}) {
             const uint64_t key = util::modelKey(n);
-            if (!game::modelIsVehicle(key) || !game::loadModel(key, 5000)) continue;
+            if (!game::modelIsVehicle(key) || !game::loadModel(key, 5000)) { util::log("ufo: %s: not loaded", n); continue; }
             const bool ok = game::createVehicle(key, at, game::heading(me), &u.v) && game::exists(u.v);
             game::releaseModel(key);
             if (ok) break;
+            util::log("ufo: %s: loaded, not made", n);
         }
         if (game::exists(u.v)) {
             ENTITY::FREEZE_ENTITY_POSITION(u.v, TRUE);  // until you sit in it
@@ -1182,6 +1216,7 @@ void ufoStart() {
         }
         g_ufo.making = false;
         if (ask != g_ufoAsk || u.parts.empty() || !game::exists(u.v) || !alive(me) || !(game::me() == me) || riding(me)) {
+            util::log("ufo: no saucer: asked anew %d, parts %d, helicopter %d, alive %d, same person %d, in a vehicle %d", ask != g_ufoAsk, int(u.parts.size()), game::exists(u.v), alive(me), game::me() == me, riding(me));
             ufoParts(u);
             if (ask == g_ufoAsk) util::notify("The game wouldn't make the saucer");
             return;
@@ -1191,33 +1226,144 @@ void ufoStart() {
         shield(me, kUfoShield);
         PED::SET_PED_INTO_VEHICLE(me, u.v, -1);
         ENTITY::FREEZE_ENTITY_POSITION(u.v, FALSE);
-        VEHICLE::SET_VEHICLE_ENGINE_ON(u.v, TRUE, TRUE, FALSE);
+        VEHICLE::SET_VEHICLE_ENGINE_ON(u.v, FALSE, TRUE, TRUE);  // no rotor to be heard, no wind from it
+        ENTITY::SET_ENTITY_HAS_GRAVITY(u.v, FALSE);
+        PHYSICS::ACTIVATE_PHYSICS(u.v);
         u.on = true;
+        u.last = u.from = util::now();
+        const Vector3 nose = game::offset(u.v, 0.f, 1.f, 0.f), mid = game::coords(u.v);
+        u.fly.start({}, headingTo(mid, nose));
+        u.at = {mid.x, mid.y, mid.z};
         u.you = me;
         u.out = util::now();
         g_ufo = u;
+        static const bool s_unload = util::onPluginUnload(&ufoOff);
         ufoPlace(g_ufo, u.out);
         util::Pad pad;
         const std::string key = kKeyNames[std::clamp(g_key, 0, 3)];
         static const char* const kStick[] = {"L3 (click the left stick)", "L3 (press the left stick)", "the left stick, pressed in"};
-        const std::string hold = util::padState(&pad) ? std::string(kStick[std::clamp(util::padFamily(), 0, 2)]) + ", or " + key + " on the keyboard," : key;
-        util::notify("It flies like a helicopter. Hold %s to beam up what's below. Get out to send it away", hold.c_str());
+        const std::string hold = util::padState(&pad) && ui::padHints() ? std::string(kStick[std::clamp(util::padFamily(), 0, 2)]) + ", or " + key + " on the keyboard," : key;
+        util::notify("It hovers by itself. Hold %s to beam up what's below. Get out to send it away", hold.c_str());
     });
+}
+// The ground or the sea below, seen from OVER above P. People and vehicles don't count: the beam lifts those.
+bool ufoFloor(const flightmath::V3& p, float over, const Entity& ship, float* z) {
+    bool got = false;
+    Hit h;
+    if (cast(vec(p.x, p.y, p.z + over), vec(p.x, p.y, p.z - 900.f), ship, &h, 1 | 16) && h.normal.z > 0.5f) { *z = h.at.z; got = true; }
+    alignas(16) float sea[4] = {};
+    if (yes(WATER::GET_WATER_HEIGHT(vec(p.x, p.y, p.z + over), reinterpret_cast<Any>(sea))) && std::isfinite(sea[0]) && std::fabs(sea[0]) < 2000.f && (!got || sea[0] > *z)) { *z = sea[0]; got = true; }
+    return got;
+}
+flightmath::Input ufoInput() {
+    flightmath::Input in;
+    const float unit = game::rotIsDegrees() ? kTurn / 360.f : 1.f;
+    in.cameraYaw = CAM::GET_GAMEPLAY_CAM_ROT(2).z * unit;
+    if (!ui::textInputActive() && !ui::capturingKey()) {
+        const auto key = [](int k) { return ui::keyDown(k) && kKeys[std::clamp(g_key, 0, 3)] != k ? 1.f : 0.f; };
+        in.x = key('D') - key('A');
+        in.y = key('W') - key('S');
+        in.gas = key(VK_SHIFT);
+        in.up = key(VK_SPACE) - key(VK_CONTROL);
+    }
+    util::Pad pad;
+    if (util::padState(&pad)) {
+        const float x = float(pad.lx) / 32767.f, y = float(pad.ly) / 32767.f, out = flat(x, y);
+        if (out > 0.14f) {
+            const float k = std::min(1.f, (out - 0.14f) / 0.82f), fine = k * (0.5f + 0.5f * k) / out;  // finer near the middle
+            in.x = x * fine;
+            in.y = y * fine;
+        }
+        in.gas = std::max(in.gas, float(pad.rightTrigger) / 255.f);
+        in.brake = float(pad.leftTrigger) / 255.f;
+        if (!ui::isOpen()) in.up += ((pad.buttons & 0x0200) ? 1.f : 0.f) - ((pad.buttons & 0x0100) ? 1.f : 0.f);  // RB, LB
+    }
+    in.up = std::clamp(in.up, -1.f, 1.f);
+    return in;
+}
+void ufoFly(Ufo& u, double now) {
+    namespace fm = flightmath;
+    const float wall = float(std::clamp(now - u.last, 0.0, 0.1)), dt = nocat::frameTime(wall);
+    u.last = now;
+    if (wall <= 0.f) return;
+    if (now >= u.still) {
+        u.still = now + 0.5;
+        ENTITY::SET_ENTITY_HAS_GRAVITY(u.v, FALSE);
+        if (yes(vh::invoke<BOOL>(0xD33613CFE552CF8Aull, u.v))) VEHICLE::SET_VEHICLE_ENGINE_ON(u.v, FALSE, TRUE, TRUE);  // GET_IS_VEHICLE_ENGINE_RUNNING
+    }
+    const Vector3 c = game::coords(u.v), s = velocity(u.v);
+    const fm::V3 at{c.x, c.y, c.z}, real{s.x, s.y, s.z};
+    if (!fm::finite(at) || !fm::finite(real)) return;
+    if (fm::length(at - u.at) > 15.f + fm::length(u.sent) * wall * 3.f) { u.fly.bumped({}); u.place.on = false; u.sent = u.sentBefore = {}; }  // put somewhere else
+    else if (now - u.from > 0.3) {
+        const float off = std::min(fm::length(real - u.sent), fm::length(real - u.sentBefore));
+        if (off > std::max(3.f, fm::length(u.sent) * 0.12f)) { u.fly.bumped(real); u.place.on = false; }  // it slides off what it touched
+    }
+    u.at = at;
+    const fm::Input in = ufoInput();
+    fm::Ground g;
+    float z = 0;
+    g.soon = 1.f;
+    if (ufoFloor(at, -1.f, u.v, &z) || ufoFloor(at, 10.f, u.v, &z)) { g.known = true; g.space = at.z - z; }
+    for (float t : {0.5f, 1.f}) {
+        const fm::V3 soon = at + u.fly.v * t;
+        if (!ufoFloor({soon.x, soon.y, at.z}, 10.f, u.v, &z)) continue;
+        g.ahead = g.aheadKnown ? std::min(g.ahead, at.z - z) : at.z - z;
+        g.aheadKnown = true;
+    }
+    u.space = g.space;
+    u.known = g.known;
+    u.fly.step(dt, in, g);
+    const bool hands = std::fabs(in.x) + std::fabs(in.y) + std::fabs(in.up) + in.gas > 0.05f;
+    const fm::V3 v = u.fly.velocity() + u.place.hold(at, !hands && !u.fly.landing && u.fly.calm() > 0.985f && (!g.known || g.space > fm::Saucer::kFloor + 0.2f), 3.f);
+    float pitch = 0, roll = 0;
+    u.fly.angles(&pitch, &roll);
+    const float unit = game::rotIsDegrees() ? kTurn / 360.f : 1.f;
+    ENTITY::SET_ENTITY_ROTATION(u.v, vec(pitch / unit, roll / unit, u.fly.yaw() / unit), 2, TRUE);
+    ENTITY::SET_ENTITY_ANGULAR_VELOCITY(u.v, vec(0.f, 0.f, 0.f));
+    ENTITY::SET_ENTITY_VELOCITY(u.v, vec(v.x, v.y, v.z));
+    u.sentBefore = u.sent;
+    u.sent = v;
+}
+// Our own saucer, drawn into the picture (ported/ported_flight_saucer.inl): the light show's colours are its lamps' too.
+void ufoSkin(const Ufo& u, double now) {
+    if (!g_ufoExtra) return;
+    static const float kColours[6][3] = {{0.78f, 0.88f, 1.f}, {0.f, 0.f, 0.f}, {0.12f, 0.40f, 1.f}, {1.f, 0.10f, 0.06f}, {0.18f, 1.f, 0.42f}, {1.f, 1.f, 1.f}}, kLit[4] = {0.25f, 0.8f, 1.f, 1.3f};
+    nocat::ported_flight::SaucerLook l;
+    const int c = g_ufoShow ? std::clamp(u.colour, 0, 5) : 0;
+    for (int i = 0; i < 3; ++i) l.colour[i] = kColours[c][i];
+    l.wild = g_ufoShow && now < u.burst + 2.2;
+    l.lamps = l.wild ? kLit[std::clamp(u.lit, 0, 3)] : 1.f;
+    l.step = g_ufoShow ? float(int(std::fmod(now * 6.0, 4096.0))) : 0.f;
+    l.beam = g_ufoBeam;
+    nocat::ported_flight::saucer(u.v, l);
+    if (!g_ufoOurs || g_ufoBeam || (u.colour > 0 && g_ufoShow) || !game::nativeOk(kLight)) return;
+    const int hour = CLOCK::GET_CLOCK_HOURS();
+    if (hour < 6 || hour >= 20) GRAPHICS::DRAW_LIGHT_WITH_RANGE(game::offset(u.v, 0.f, 0.f, -4.f), 200, 225, 255, 30.f, 40.f);  // the game's ship lit the ground, and it's hidden now
 }
 void ufoTick(double now, const Ped& me) {
     if (!(me == g_ufo.you) || !game::exists(g_ufo.v) || otherMode()) return ufoOff();
     if (PED::GET_VEHICLE_PED_IS_USING(me, FALSE) == g_ufo.v) g_ufo.out = now;
     if (now - g_ufo.out > 0.6) return ufoOff();
+    if (g_ufo.fly.landing && (now > g_ufo.landBy || (g_ufo.known && g_ufo.space < 3.6f))) return ufoOff();
+    if (g_ufo.out == now) ufoFly(g_ufo, now);
     ufoPlace(g_ufo, now);
+    g_ufoBeam = false;
     const Vector3 c = game::coords(g_ufo.v);
     if (g_ufo.colour > 0 && g_ufo.colour != 1 && game::nativeOk(kLight)) GRAPHICS::DRAW_LIGHT_WITH_RANGE(game::offset(g_ufo.v, 0.f, 0.f, -4.f), g_ufo.colour == 3 ? 255 : 50, g_ufo.colour == 4 ? 255 : 110, g_ufo.colour == 3 ? 30 : 255, 30.f, 60.f);  // the ground below flashes with it
-    if (!keyHeld()) return;
+    const bool beams = keyHeld();
+    g_ufoBeam = beams;
+    ufoSkin(g_ufo, now);
+    if (!beams) return;
     Hit h;
     const float low = cast(vec(c.x, c.y, c.z - 4.f), vec(c.x, c.y, c.z - 200.f), g_ufo.v, &h) ? std::max(h.at.z, c.z - 200.f) : c.z - 60.f, high = c.z - low;
+    g_ufoBeam = true;
+    g_ufoLow = low;
     if (game::nativeOk(kLight))  // the beam: white light all the way down, as the mission's
         for (float d = 4.f; d < high; d += std::max(5.f, high / 12.f)) GRAPHICS::DRAW_LIGHT_WITH_RANGE(vec(c.x, c.y, c.z - d), 200, 225, 255, 12.f, 220.f);
     if (now < g_ufo.beam) return;
     g_ufo.beam = now + 0.5;
+    nocat::powershare::event(nocat::powershare::kLift, vec(c.x, c.y, low), 1000, 60, std::clamp(int((high - 4.f) / 6.f * 1000.f), 1000, 20000), 1, int(high * 100.f));
     for (int kind = 0; kind < 2; ++kind)  // whoever and whatever is below
         for (const Entity& e : around(kind, vec(c.x, c.y, low + 2.f), 30.f, 12)) {
             const Vector3 p = game::coords(e);
@@ -1381,6 +1527,12 @@ void seaTick(double now) {
     if (t > back) level = -6.f + (g_sea.high + 6.f) * ease((t - back) / in);
     if (t > all - out) level = g_sea.high * (1.f - ease((t - (all - out)) / out));
     level += g_sea.was;
+    // The wave takes you up with it: it rose over you and left you 13 m down, in the dark, until you swam up yourself (28-12).
+    const Ped me = game::me();
+    if (t > back && t < back + in + 12.0 && alive(me) && !game::vehicle().valid() && ENTITY::GET_ENTITY_SUBMERGED_LEVEL(me) > 0.95f) {
+        const Vector3 v = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, me, FALSE);  // GET_ENTITY_SPEED_VECTOR, in the world
+        ENTITY::SET_ENTITY_VELOCITY(me, vec(v.x, v.y, 5.f));
+    }
     if (std::fabs(level - g_sea.sent) < 0.01f && now < g_sea.next) return;  // sent again at times: Water Level sends its own once a second
     g_sea.next = now + 0.1;
     g_sea.sent = level;
@@ -2004,11 +2156,11 @@ int buildFunMenu() {
         .link("Chaos Mode", chaosM, "Something random every few seconds.")
         .link("Pets", petM, "A dog, a cat or something bigger that follows you.")
         .link("Crazy Guns", gunM, "Fire, lightning and a beam that lifts people.")
-        .action("Fly a UFO", "The alien ship from the game's own mission. It flies like a helicopter, with a beam that lifts cars and people. Best at night. Press again to land and leave it.", [] { ufoStart(); })
+        .action("Fly a UFO", "A flying saucer. The left stick flies it, RT boosts, LT brakes, RB / LB go up and down. Press again to land and leave it.", [] { ufoStart(); })
         .exp()
-        .val([] { return std::string(g_ufo.on ? "Flying" : g_ufo.making ? "..." : ""); })
+        .val([] { return std::string(g_ufo.on ? g_ufo.fly.landing ? "Landing" : "Flying" : g_ufo.making ? "..." : ""); })
         .toggle("UFO Light Show", &g_ufoShow, "The saucer's lamps flash like crazy. Off: they just glow.")
-        .toggle("UFO Dome and Rim Lights", &g_ufoExtra, "A glowing dome on top and lights round the rim. Off: exactly the ship from the game's alien mission.")
+        .toggle("Metal UFO", &g_ufoExtra, "A steel saucer with a glass dome and lamps all round. Off: the black ship from the game itself.")
         .toggle("Hulk", &g_hulk, "Hold jump and let go for a huge leap. The landing throws everyone back, and you can pick up and throw cars and people.", [] { hulkChanged(); })
         .noSave()
         .list("Grab and Beam Key", &g_key, keys, "Hulk: grab, then throw. UFO: hold for the beam. This is the keyboard key; on a controller it's always L3 (click the left stick).")
@@ -2083,6 +2235,20 @@ int buildVisionMenu() {
 }
 
 bool flyingUfo() { return g_ufo.on; }
+void powers(nocat::powershare::Powers& p) {  // powershare.cpp
+    p.flame = g_flame && g_jetOn;
+    p.way = g_jetWay;
+    p.reach = g_jetReach;
+    p.ufo = g_ufo.on;
+    p.ufoShow = g_ufoShow;
+    p.ufoExtra = g_ufoExtra;
+    p.ufoBeam = g_ufoBeam;
+    p.ufoLow = g_ufoLow;
+}
+bool movesSea(float* level) {  // powershare.cpp
+    if (g_sea.on) *level = g_sea.sent;
+    return g_sea.on;
+}
 void leaveUfo() { ufoOff(); }
 
 void tick(double now) {
@@ -2195,7 +2361,7 @@ bool check(const char* label, std::string* what) {
     if (s == "Fly a UFO") {
         int on = 0;
         for (const UfoPart& p : g_ufo.parts) on += game::exists(p.o) && yes(ENTITY::IS_ENTITY_VISIBLE(p.o));
-        *what = game::exists(g_ufo.v) ? util::fmt("saucer there, %d of %d parts seen, %.0f m/s, %.0f m up", on, int(g_ufo.parts.size()), double(ENTITY::GET_ENTITY_SPEED(g_ufo.v)), double(ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(g_ufo.v, TRUE))) : std::string("no saucer");
+        *what = game::exists(g_ufo.v) ? util::fmt("saucer there%s, %d of %d parts seen, %.0f m/s, %.0f m up", g_ufoOurs ? " (the metal one)" : "", on, int(g_ufo.parts.size()), double(ENTITY::GET_ENTITY_SPEED(g_ufo.v)), double(ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(g_ufo.v, TRUE))) : std::string("no saucer");
         *what += yes(ENTITY::IS_ENTITY_VISIBLE(me)) ? ", you're visible" : ", you're hidden";
         if (!g_trash.empty()) *what += util::fmt(", %d things still to be taken away", int(g_trash.size()));
         return true;

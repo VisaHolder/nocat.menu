@@ -1,9 +1,10 @@
 // nocat.menu, (c) 2026 nocat.menu. Use, change and share it with visible credit: see LICENSE.
-// Unlock Everything: cards, treasures, magazines, guns, clothes, skills, the map, the shops' locked things and the collection, all at once or one kind at a time.
+// Unlocks: cards, treasures, magazines, guns, clothes, skills, the map, the shops' locked things and the collection, all at once or one kind at a time.
 // Left alone on purpose: story items and flags, missions, homes and businesses (the game has no way to set them that doesn't risk the save), and paid editions.
 #include "kerosene.h"
 #include "training_data.h"
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@ namespace world { void nocatReveal(); }
 namespace wallet { int addItems(const Ped& who, const uint32_t* items, int count, int* kept, int* refused); }
 namespace nocat::collect { int groups(); const char* groupName(int g); int keyed(int g); int marked(int g); int mark(int g); bool canMark(int g); bool quest(int g); }
 namespace nocat::unlocks { void rows(ui::Menu& m); void all(); }
+namespace ui { void push(int id); void pop(); }
 namespace nocat::unlockall {
 namespace {
 int g_batch = 1;  // in one go
@@ -123,6 +125,31 @@ void run(const char* what, std::function<int()> f) {
             ui::refresh();
         })) g_busy = false;
 }
+// A copy of the saves as they are on disk, in nocat\save-backups, before anything is changed.
+bool backUp() {
+    namespace fs = std::filesystem;
+    wchar_t at[1024] = {};
+    std::error_code ec;
+    fs::path data;
+    if (const DWORD n = GetEnvironmentVariableW(L"LARP_DATA_DIR", at, 1024); n && n < 1024) data = at;
+    else if (const DWORD m = GetEnvironmentVariableW(L"APPDATA", at, 1024); m && m < 1024) data = fs::path(at) / L"app.skuza.vodka" / L"data";
+    data /= L"7952987A";
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    wchar_t day[64];
+    swprintf(day, 64, L"%04d-%02d-%02d %02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    const fs::path to = fs::path(util::dataDir()) / L"save-backups" / day;
+    int files = 0;
+    for (const wchar_t* part : {L"saves", L"storage"}) {
+        if (!fs::is_directory(data / part, ec)) continue;
+        fs::create_directories(to, ec);
+        if (!ec) fs::copy(data / part, to / part, fs::copy_options::recursive, ec);
+        if (ec) { util::log("unlock: the save backup failed: %s", ec.message().c_str()); return false; }
+        for (fs::recursive_directory_iterator it(to / part, ec), end; !ec && it != end; it.increment(ec)) files += it->is_regular_file(ec);
+    }
+    util::log("unlock: save backed up, %d files: %s", files, util::toUtf8(to.wstring()).c_str());
+    return files > 0;
+}
 int everything() {
     int n = giveSkills();
     for (int c = 0; c < items::nocatCats() && !g_stop; ++c) if (!leftOut(c)) n += giveItems(c);
@@ -134,23 +161,32 @@ int everything() {
 }
 }  // namespace
 int buildMenu(int itemsPage, int wardrobePage, int weaponsPage, int collectPage) {
-    const int id = ui::create("Unlock Everything"), kinds = ui::create("Unlock Cards and Items"), coll = ui::create("Mark as Found"), shops = ui::create("Shop Unlocks");
+    const int id = ui::create("Unlocks"), kinds = ui::create("Unlock Items"), coll = ui::create("Mark as Collected"), shops = ui::create("Shop Unlocks"), ask = ui::create("Unlock All?");
     ui::get(id)
-        .action("Unlock It All", "Everything on this page for the character you play: cards, treasures, guns, clothes, skills, the map and the collection. Takes a few minutes. Story items, side quests, missions, homes and businesses are left alone.",
-                [] { if (g_busy) return util::notify("Still busy: %s", g_step.c_str()); if (sure("all")) run("Unlock It All", everything); })
+        .link("Items", kinds, "STAKS cards, treasures, magazines, books, memberships, watches and more, one kind at a time.")
+        .action("Unlock All Weapons", "Puts every gun in your locker at home. You keep what you carry.", [] { run("Unlock All Weapons", giveGuns); })
+        .action("Unlock All Clothing", "Fills the wardrobe of the character you play. The game holds 50 of each kind (shirts, shoes, tattoos...). Use Shop Unlocks to open the rest in stores.", [] { run("Unlock All Clothing", giveClothes); })
+        .action("Max Stats", "Strength, cardio and focus at their highest, for Jason and Lucia.", [] { run("Max Stats", giveSkills); })
+        .action("Reveal Map", "Takes the fog off the whole map.", [] { if (sure("map")) world::nocatReveal(); })
+        .link("Shop Unlocks", shops, "Car parts, guns and clothes that stores lock behind challenges or the story.")
+        .link("Mark as Collected", coll, "Counts cards, magazines, street art and more as collected.")
+        .link("Give Item", itemsPage, "Any card, treasure or other item by name.")
+        .link("Give Weapon", weaponsPage, "Any gun, with its attachments.")
+        .link("Wear Clothing", wardrobePage, "Any piece, put on right away.")
+        .link("Collectibles", collectPage, "Teleports you to each collectible, nearest first.")
+        .link("Unlock All", ask, "Everything on this page for the character you play. Asks first.")
         .val([] { return g_busy ? g_step : std::string(); })
-        .action("Stop", "Stops what is running. What you got stays.", [] { if (g_busy) g_stop = true; else util::notify("Nothing is running"); })
-        .link("Cards and Items", kinds, "STAKS cards, treasures, magazines, books, memberships, watches and the rest: a kind at a time.")
-        .action("All Guns", "Every gun, put in your locker at home. What you carry stays.", [] { run("All Guns", giveGuns); })
-        .action("All Clothes", "Fills the wardrobe of the character you play. The game keeps 50 of each kind (shirts, shoes, tattoos...) at once: the rest is open in the shops with Shop Unlocks.", [] { run("All Clothes", giveClothes); })
-        .action("Max Skills", "Strength, cardio and focus at their highest, for both.", [] { run("Max Skills", giveSkills); })
-        .action("Whole Map", "Takes the fog off the map.", [] { if (sure("map")) world::nocatReveal(); })
-        .link("Shop Unlocks", shops, "Car parts, guns and clothes the shops keep for a challenge or the story.")
-        .link("Mark as Found", coll, "Counts cards, magazines, street art and others as found, as if you had picked them up.")
-        .link("Pick One Item", itemsPage, "Any card, treasure or other item by name.")
-        .link("Pick One Gun", weaponsPage, "Any gun, with its parts.")
-        .link("Pick One Piece of Clothing", wardrobePage, "Any piece, put on right away.")
-        .link("Go Find Them Yourself", collectPage, "Takes you to every collectable, nearest first.");
+        .action("Stop Unlocking", "Stops what is running. You keep what you already got.", [] { if (g_busy) g_stop = true; else util::notify("Nothing is running"); });
+    ui::get(ask)
+        .action("No, Go Back", "Nothing changes.", [] { ui::pop(); })
+        .action("Yes, Unlock All", "This can't be undone in the game. Your save is backed up first. Takes a minute or two. Story items, side quests, missions, homes and businesses are left alone.", [] {
+            if (g_busy) return util::notify("Still busy: %s", g_step.c_str());
+            if (!lead()) return;
+            if (!backUp()) return util::notify("Couldn't back up your save, so nothing was unlocked");
+            ui::pop();
+            util::notify("Save backed up. Unlocking everything");
+            run("Unlock All", everything);
+        });
     ui::get(kinds).rebuild = [](ui::Menu& m) {
         items::nocatRefresh();
         for (int c = 0; c < items::nocatCats(); ++c) {
@@ -159,13 +195,13 @@ int buildMenu(int itemsPage, int wardrobePage, int weaponsPage, int collectPage)
             const std::vector<uint32_t> l = items::nocatList(c);
             for (uint32_t h : l) have += items::nocatHave(h) > 0;
             const std::string name = items::nocatCatName(c), v = util::fmt("%d / %d", have, int(l.size()));
-            m.action("All " + name, "Gives you every one you don't have.", [c, name] { run(("All " + name).c_str(), [c] { return giveItems(c); }); }).val([v] { return v; });
+            m.action("Unlock All " + name, "Gives you every one you don't have.", [c, name] { run(("Unlock All " + name).c_str(), [c] { return giveItems(c); }); }).val([v] { return v; });
         }
     };
     for (int g = 0; g < collect::groups(); ++g) {
         if (!collect::canMark(g)) continue;
         const std::string name = collect::groupName(g);
-        ui::get(coll).action(name, collect::quest(g) ? "Counts all of them as found. Careful: this moves a side quest on. Characters text you and the map changes, as if you had found them yourself." : "Counts all of them as found.", [g, name] { if (sure(collect::groupName(g))) run(name.c_str(), [g] { return collect::mark(g); }); })
+        ui::get(coll).action(name, collect::quest(g) ? "Counts all of them as collected. Careful: this moves a side quest on. Characters text you and the map changes, as if you had found them yourself." : "Counts all of them as collected.", [g, name] { if (sure(collect::groupName(g))) run(name.c_str(), [g] { return collect::mark(g); }); })
             .val([g] { return util::fmt("%d / %d", collect::marked(g), collect::keyed(g)); });
     }
     unlocks::rows(ui::get(shops));

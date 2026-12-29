@@ -31,6 +31,7 @@
 // request #15).
 #include "core.h"
 #include "engine.h"
+#include "../ported/ported_better_math.inl"
 
 #include <cmath>
 #include <cstring>
@@ -142,10 +143,17 @@ const float kSpacingScales[] = {0.6f, 1.f, 1.6f, 2.4f};
 int g_spacing = 1;  // Formation Spacing: 1 Normal reproduces the old offsets and thresholds exactly
 float spacingScale() { return kSpacingScales[g_spacing < 0 ? 0 : g_spacing > 3 ? 3 : g_spacing]; }
 float spaced(float d) { return d * spacingScale(); }  // distance thresholds that follow the formation size
+const char* const kFormations[] = {"Around You", "Line Behind", "Single File", "Wedge", "Circle", "Side by Side"};
+int g_formation = 0;  // 0: kSlots, as ever; the others: XS 41f57da (licenses/ported/better.txt)
+int squadSize();
 // Formation slots around the leader: x right, y forward (metres).
-const float kSlots[kMax][2] = {{-1.4f, -1.2f}, {1.4f, -1.2f}, {-2.4f, -2.6f}, {2.4f, -2.6f}, {0.f, -3.0f}, {-3.4f, -0.2f}, {3.4f, -0.2f}};
+const float kSlots[kMax][2] = {{-1.4f, -1.2f}, {1.4f, -1.2f}, {-2.4f, -2.6f}, {2.4f, -2.6f}, {-2.2f, 1.6f}, {-3.4f, -0.2f}, {3.4f, -0.2f}};
 Vec3 slotOffset(int slot) {
     const float s = spacingScale();
+    if (g_formation > 0) {
+        const nocat::better::Place p = nocat::better::placeIn(g_formation, slot % kMax, squadSize(), std::max(1.2f, 2.f * s));
+        return Vec3{p.right, p.ahead, 0.f};
+    }
     float x = kSlots[slot % kMax][0] * s, y = kSlots[slot % kMax][1] * s;
     const float len = std::sqrt(x * x + y * y);
     if (len < 1.2f) {  // at Tight, keep guards out of the player's personal space
@@ -155,8 +163,19 @@ Vec3 slotOffset(int slot) {
     return Vec3{x, y, 0.f};
 }
 
+// How much further from you this place is than the furthest of the usual ones: distances to you are judged without it.
+float slotExtra(int slot) {
+    if (g_formation == 0) return 0.f;
+    const Vec3 o = slotOffset(slot);
+    return std::max(0.f, std::sqrt(o.x * o.x + o.y * o.y) - 3.5f * spacingScale());
+}
+
 struct Guard {
     Handle ped;
+    bool settling = false;      // Formation: you stand still, and it was sent the last steps to its place
+    double settleAt = 0;
+    float settleFrom = 0;       // how far off it was then
+    Vec3 settleTo;
     std::string name;
     Handle target;              // who it was told to fight
     double deadAt = 0, seatSince = 0, exitSince = 0;
@@ -369,6 +388,7 @@ void save() {
     ini.set("bg_gang_point", util::fmt("%d", g_gangPoint));
     ini.set("bg_gang_radius", util::fmt("%d", g_gangRadius));
     ini.set("bg_spacing", util::fmt("%d", g_spacing));
+    ini.set("bg_formation", util::fmt("%d", g_formation));
     ini.set("bg_weapon", util::fmt("%d", g_weapon));
     ini.set("bg_climb", util::fmt("%d", g_climb));
     ini.set("bg_drop", util::fmt("%d", g_drop));
@@ -407,6 +427,9 @@ Vec3 slotPos(const Handle& around, int slot) {
     if (wd::groundZ(p, &z) && std::fabs(z - p.z) < 2.5f) p.z = z;  // not a roof above you
     return p;
 }
+
+int squadSize() { return std::max(1, std::min(alive() + g_pending, kMax)); }
+void reform() { for (Guard& g : g_guards) g.followPace = 0; }  // everyone gets the follow task again, to the new places
 
 int maxHealth() { return g_health == 2 ? 800 : g_health == 1 ? 400 : 200; }
 
@@ -1575,6 +1598,7 @@ void loadSaved() {
     if (!gr.empty()) g_gangRadius = clampi(atoi(gr.c_str()), 25, 500);  // ESP range caps it at use (gangRadius())
     const std::string spacing = ini.get("bg_spacing");
     if (!spacing.empty()) g_spacing = clampi(atoi(spacing.c_str()), 0, 3);  // missing: keep Normal
+    g_formation = clampi(ini.geti("bg_formation", 0), 0, 5);
     // Weapon: 0..count-1 are real sets; -1 is Own Weapons (no loadout); 100 is Melee. A stale/out-of-range
     // value falls back to the default set instead of silently leaving every new guard unarmed.
     std::string wpv = ini.get("bg_weapon");
@@ -1783,6 +1807,12 @@ void think(double now) {
     };
     std::vector<Handle> taken;
     int slot = 0;
+    {  // someone came or went: the places move
+        static int s_size = 0;
+        const int n = squadSize();
+        if (n != s_size && g_formation > 0) reform();
+        s_size = n;
+    }
     // lab bg trace on: what each guard does in a fight, as the game reports it, every 2 s.
     const bool trace = g_trace && (!g_foes.empty() || pursuingCount() > 0) && now >= g_nextTrace;
     if (trace) {
@@ -2049,7 +2079,7 @@ void think(double now) {
         // that must not reset the task every tick.
         if (gv.valid() || g.target.valid() || g.regrouping || g.stepping) g.followPace = 0;
         if (!g_hold && !g.pursue.valid() && !g.target.valid() && !g.regrouping && !g.stepping && !veh.valid() && !gv.valid()) {
-            const float d = engine::dist(at, here);
+            const float d = std::max(0.f, engine::dist(at, here) - slotExtra(mySlot));  // less for a place far out
             const float gs = ent::speed(g.ped);
             const bool bolting = g.followPace == 0 && g.lastDist > 1.f && d > g.lastDist + spaced(1.2f) && gs > 3.f;
             const int pace = followPace(m, d);
@@ -2058,6 +2088,20 @@ void think(double now) {
             else if (g.stuckSince == 0) g.stuckSince = now;
             const bool cooled = now - g.taskedAt > 1.0;
             const bool drifted = cooled && d > spaced(4.5f) && gs < 0.4f;
+            // Formation: the follow task stops 2.5 to 3 m short of a place (in game, 2026-12-29). Once you both stand, it walks the rest; when you go, it follows again.
+            if (g_formation > 0) {
+                if (g.followPace == 0) g.settling = false;
+                if (g.settling && (ent::speed(m) > 0.6f || drifted)) { g.settling = false; g.followPace = 0; }
+                const Vec3 place = slotPos(m, mySlot);
+                const bool again = !g.settling || engine::dist2d(place, g.settleTo) > 1.f || fromSlot < g.settleFrom - 0.5f;  // not over and over against a wall
+                if (g.followPace != 0 && ent::speed(m) < 0.3f && gs < 0.3f && fromSlot > 0.8f && again && now - g.taskedAt > 1.2 && now - g.settleAt > 1.5) {
+                    g.settling = true;
+                    g.settleAt = now;
+                    g.settleFrom = fromSlot;
+                    g.settleTo = place;
+                    if (!pd::goToCoord(g.ped, place, 1.f, Handle{}, false, 0, 0.f)) g.settling = false;
+                }
+            }
             const bool refresh = g.followPace == 0 || drifted || (bolting && cooled) ||
                                  (pace != g.followPace && cooled) || (g.stuckSince != 0 && now - g.stuckSince > 1.5);
             if (refresh) {
@@ -2069,6 +2113,7 @@ void think(double now) {
                     if (bolting) pd::clearTasks(g.ped, true);
                     pd::follow(g.ped, m, off, float(pace));
                     g.followPace = pace;
+                    g.settling = false;
                     g.taskedAt = now;
                     g.stuckSince = 0;
                 }
@@ -2448,6 +2493,28 @@ void bringGuardsRow(ui::Menu& m) {
     });
 }
 
+void healGuardsRow(ui::Menu& m) {
+    m.action("Heal Bodyguards", "Restore injured guards to full health without changing their toughness or orders.", [] {
+        const Handle player = wd::player();
+        int living = 0, injured = 0, healed = 0;
+        for (const Guard& g : g_guards) {
+            const Handle p = g.ped;
+            if (g.deadAt != 0 || p == player || !ent::exists(p) || !ent::isPed(p) || pd::isKilled(p)) continue;
+            const int hp = ent::health(p), limit = ent::maxHealth(p);
+            if (hp <= 0 || limit <= 0) continue;
+            ++living;
+            if (hp >= limit) continue;
+            ++injured;
+            // setHealth also replaces the maximum. Keep this guard's own limit.
+            ent::setHealthBy(p, limit, {});
+            if (ent::health(p) >= limit) ++healed;
+        }
+        if (!living) util::notify("No living bodyguards to heal");
+        else if (!injured) util::notify("All bodyguards are already at full health");
+        else util::notify("Bodyguards healed: %d of %d", healed, injured);
+    });
+}
+
 void dismissAllRow(ui::Menu& m) {
     m.action("Dismiss All", "Send every bodyguard away (they're removed).", [] {
         const size_t n = g_guards.size();
@@ -2569,12 +2636,15 @@ int buildMenu() {
             .rememberUnder("bodyguards")
             .toggle("Keep Up", &g_keepUp, "A guard left behind after you teleport is put back beside you once the shooting stops.")
             .rememberUnder("bodyguards")
+            .list("Formation", &g_formation, std::vector<std::string>(kFormations, kFormations + 6), "How your guards walk with you. Nobody stands behind you, where the camera is.", [] { reform(); save(); })
+            .noSave()
             .list("Formation Spacing", &g_spacing, spacing,
                   "How far guards keep from you while following. Tight stays close; Wide spreads them out. Fights and "
                   "pursuits aren't affected.",
                   [] {
                       g_spacing = clampi(g_spacing, 0, 3);
                       util::log("bodyguards: formation spacing %s (%.1fx)", kSpacingNames[g_spacing], spacingScale());
+                      if (g_formation > 0) reform();
                       save();
                   })
             .noSave();
@@ -2657,6 +2727,7 @@ int buildMenu() {
     };
 
     ui::get(guards).rebuild = [](ui::Menu& m) {
+        healGuardsRow(m);
         int n = 0;
         for (const Guard& g : g_guards) {
             if (!ent::exists(g.ped)) continue;
@@ -2677,6 +2748,7 @@ int buildMenu() {
         followMeRow(m);
         holdPositionRow(m);
         bringGuardsRow(m);
+        healGuardsRow(m);
         dismissAllRow(m);
         m.link("Status", status, "How the squad is doing right now.")
             .val([] { return util::fmt("%d / %d", alive(), kMax); })
@@ -2714,4 +2786,29 @@ void tick(double now) {
     think(now);
 }
 
+}  // namespace bodyguards
+
+namespace bodyguards { std::vector<Handle> nocatGuards() { std::vector<Handle> v; for (const Guard& g : g_guards) v.push_back(g.ped); return v; } }  // ported_zworld.cpp
+
+namespace bodyguards {
+bool nocatEnlist(Handle t) {
+    if (!ent::exists(t) || int(g_guards.size()) + g_pending >= kMax || isGuard(t)) return false;
+    Guard g;
+    g.ped = t;
+    g.name = "Survivor";
+    pd::clearTasks(t, false);
+    enlist(t);
+    if (g_guards.empty()) clearPursueMemo();
+    g_guards.push_back(g);
+    requestArm(g_guards.back());
+    g_foes.erase(std::remove_if(g_foes.begin(), g_foes.end(), [&](const Foe& f) { return f.ped == t; }), g_foes.end());
+    save();
+    return true;
+}
+void nocatFoe(Handle t) { if (g_defend && !g_guards.empty()) markFoe(t, util::now(), false, true, true); }  // it's after you, though not in the game's own way
+void nocatDrop(Handle t) {
+    const auto k = std::find_if(g_guards.begin(), g_guards.end(), [&](const Guard& g) { return g.ped == t; });
+    if (k != g_guards.end()) g_guards.erase(k), save();
+    if (ent::exists(t)) ent::remove(t);
+}
 }  // namespace bodyguards

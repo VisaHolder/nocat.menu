@@ -13,6 +13,7 @@
 // strong-handle helper, wait for status 5, read the entity at +0x28, release the pin. Addresses are for
 // build 1.0.2.1 (the only build ViceHook supports).
 #include "kerosene.h"
+namespace nocat::ported_zworld { bool unarmed(const Entity& e); }  // Zombie World
 
 #ifdef _WIN32
 #include <intrin.h>
@@ -313,6 +314,7 @@ struct Late {
     uint64_t holder[4] = {};
     double since = 0;
     std::string what;
+    bool train = false;
 };
 std::vector<Late> g_late;
 
@@ -328,7 +330,7 @@ uint64_t resolveStrong(uint32_t handle) {
     return rd64(slots + uint64_t((handle >> 4) & 0xFFFFFF) * stride) & 0x00FFFFFFFFFFFFFFull;
 }
 
-bool finish(uint64_t task, Entity* out, const char* what, std::string* why) {
+bool finish(uint64_t task, Entity* out, const char* what, std::string* why, bool train = false) {
     *out = Entity{};
     if (!readable(task, 0x40)) { *why = "the create native returned no task"; return false; }
     uint64_t holder[4] = {};
@@ -360,6 +362,7 @@ bool finish(uint64_t task, Entity* out, const char* what, std::string* why) {
     memcpy(l.holder, holder, sizeof(holder));
     l.since = util::now();
     l.what = what;
+    l.train = train;
     g_late.push_back(l);
     util::log("spawn: %s still being made by the game after %.0f s: not asked for again, and what it makes is removed "
               "when it lands (%zu waiting)", what, kMaxWaitS, g_late.size());
@@ -404,6 +407,33 @@ bool vehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out, std::string
     return finish(task, out, "vehicle", why);
 }
 
+// A whole train: eight cells (its config, position, heading, no flags, the Task<Vehicle> token). The token has to be the running
+// program's own: no other program is lent for this one. A train that lands late goes to nocatTrainLate, never to deleteEntity.
+void (*nocatTrainLate)(const Entity& lead) = nullptr;
+bool missionTrain(uint32_t config, Vector3 pos, float heading, Vehicle* out, std::string* why) {
+    constexpr uint64_t kCreateTrain = 0xD726B338CE1546BFull;
+    *out = {};
+    g_timedOut = false;
+    if (!config || !ready(why)) return false;
+    if (!game::nativeOk(kCreateTrain)) { *why = "this build has no train create native"; return false; }
+    uint32_t token = 0;
+    for (int f = 0; f < 60 && !token; ++f) {
+        if (f) WAIT(0);
+        const uint64_t prog = currentProgram();
+        token = prog ? tokenFor(prog, kVehicleTask) : 0;
+    }
+    if (!token) { *why = "the running script has no vehicle task type"; return false; }
+    uint64_t cells[8] = {config};
+    memcpy(&cells[2], &pos, 12);
+    memcpy(&cells[4], &heading, 4);
+    cells[7] = token;
+    nativeInit(kCreateTrain);
+    for (uint64_t c : cells) nativePush64(c);
+    const uint64_t* r = nativeCall();
+    if (!r || !r[0]) { *why = "the train native returned no task"; return false; }
+    return finish(r[0], out, "train", why, true);
+}
+
 bool ped(uint64_t key, Vector3 pos, float heading, Ped* out, std::string* why) {
     std::string w;
     g_timedOut = false;
@@ -432,7 +462,7 @@ bool ped(uint64_t key, Vector3 pos, float heading, Ped* out, std::string* why) {
 
 // An object (a prop): ViceHook's call (spawn.cpp spawnObject), through the slot found here. The game's own calls: model,
 // position, false, true, (unread), false, false, 0, the cancel token, the type token.
-bool object(uint64_t key, Vector3 pos, Object* out, std::string* why) {
+bool object(uint64_t key, Vector3 pos, Object* out, std::string* why, bool dynamic) {
     std::string w;
     g_timedOut = false;
     if (!why) why = &w;
@@ -444,6 +474,10 @@ bool object(uint64_t key, Vector3 pos, Object* out, std::string* why) {
     if (!tokenOrLender(prog, kObjectTask, "object", &token, &lender, why)) return false;
     uint64_t cells[11] = {key, 0, 0, 0, 1, 0, 0, 0, 0, 0, token};
     memcpy(&cells[1], &pos, 16);
+    // 0.14.1: cell 6 sits where GTA V's CREATE_OBJECT has "dynamic" (network, script host, dynamic). The game's own
+    // calls pass false, and every prop made that way stayed static (no physics) in game whatever was done after:
+    // Spooner's props hung in the air when let go (ViceHook.log: frozen 0, static 1 after waking them twice).
+    cells[6] = dynamic ? 1 : 0;
     uint64_t task = 0;
     {
         Lend lend;
@@ -464,6 +498,7 @@ bool giveItem(const Ped& p, uint32_t item, int count, std::string* why) {
 }
 bool giveItemRaw(const Ped& p, uint32_t item, uint64_t c3, uint64_t c4, uint64_t c5, std::string* why) {
     const uint64_t none[2] = {0, 0};
+    if (nocat::ported_zworld::unarmed(p) && (WEAPON::IS_WEAPON_VALID(item) & 0xFF)) { if (why) *why = "zombies take no weapons"; return false; }
     return giveItemRawTo(p, none, item, c3, c4, c5, why);
 }
 // The block's first 16 bytes (0.13.0): an inventory item's GUID, tried as where the item goes (a weapon part onto its
@@ -541,6 +576,11 @@ void tickLate(double now) {
                 e.a = q[5];
                 e.b = q[6];
                 reinterpret_cast<void (*)(void*, void*)>(g_imgLo + kUnpinRva)(l.holder, nullptr);
+                if (l.train) {
+                    if (nocatTrainLate) nocatTrainLate(!err && e.valid() ? e : Entity{});
+                    g_late.erase(g_late.begin() + long(i));
+                    continue;
+                }
                 const bool made = !err && e.valid() && game::exists(e);
                 const bool gone = made && game::deleteEntity(e);
                 util::log("spawn: the %s given up on %.0f s ago was made after all: %s", l.what.c_str(), now - l.since,

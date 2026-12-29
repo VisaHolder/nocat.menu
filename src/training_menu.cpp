@@ -180,6 +180,8 @@ void healthRows(ui::Menu &m, int who) {
            [who] { return number(readout(who).fitness.maxHealth); })
         .info("Max Stamina", "The character's maximum stamina. Each cardio level adds 10, as the game's own workouts do.",
               [who] { return number(readout(who).fitness.maxStamina); })
+        .info("Max Focus", "The character's maximum focus. Each focus level adds 10.",
+              [who] { return number(readout(who).fitness.maxFocus); })
         .info("Muscle / Weight", "The body the game shows for this character's strength and weight (0 to 100).", [who] {
             const auto &f = readout(who).fitness;
             return number(f.muscle) + " / " + number(f.weight);
@@ -302,7 +304,15 @@ void tick(double now) {
             if (settings[who][skill].locked)
                 wanted |= 1u << who;
     }
+    // Never Hungry shares the incremental search. With it off the usual idle path does no extra lookups.
+    const bool nutrition = player::state().neverHungry;
+    int target = -1;
+    if (nutrition && getGameVersion() == KEROSENE_GAME_BUILD && game::me().valid() &&
+        !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() && !CAM::IS_SCREEN_FADED_OUT())
+        target = playingAs();
+    if (target >= 0) wanted |= 1u << target;
     if (!wanted) {
+        training::maintainNutrition(now, -1, 0);
         // Nothing to show or hold: no search (it reads up to 64 MiB of the game). What was found is checked again,
         // cheaply, the next time a page opens or a lock goes on.
         nextCheck = now + 0.1;
@@ -310,7 +320,8 @@ void tick(double now) {
     }
     const unsigned wasReady = located;
     located = training::ready(now, wanted);
-    nextCheck = now + ((wanted & ~located) ? 0.03 : 0.75);
+    nextCheck = now + ((wanted & ~located) ? 0.03 : (target >= 0 ? 0.25 : 0.75));
+    training::maintainNutrition(now, target, located);
     if (wasReady != located)
         util::log("training: available characters: Jason=%d Lucia=%d", int(located & 1u), int((located >> 1) & 1u));
     if (wasReady != located && onPage())

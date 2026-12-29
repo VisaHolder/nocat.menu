@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+namespace nocat::ported_zworld { bool on(); }  // Zombie World: no secrets meanwhile
 namespace nocat::eggs {
 int buildMenu();
 namespace {
@@ -30,6 +31,7 @@ std::string title(const Egg& e) {  // an extra spot, away from the egg it belong
     return main == &e ? std::string(e.name) : std::string(main->name) + ": " + (e.name + 3);
 }
 void go(const Egg& e) {
+    if (nocat::ported_zworld::on()) { util::notify("Easter eggs wait until you end Zombie World"); return; }
     teleport::Request r;
     r.to = game::vec(e.x, e.y, e.z);
     r.mode = teleport::Mode::Ground;

@@ -1,11 +1,18 @@
 nocat.menu is made of parts with different licenses. This file says which is which.
 
   nocat/               our own code                                     Part 1
-  data/ui/             our own pictures                                 Part 1 (see the note on icons below it)
-  data/themes/         our own theme                                    Part 1
+  data/ui/, data/ui2/  our own pictures; icons, button pictures and     Part 1 and Part 4
+                       fonts are other people's
+  data/themes/nocat*   our own themes                                   Part 1
+  data/themes/         the other files: Kerosene's                      Part 2 (MIT)
   build.*, docs/,      our own build files and texts                    Part 1
   README.md, CHANGELOG.md, .github/
 
+  carview/             the 3D car preview: our own code, and            Part 1 and Part 4
+                       parts of other projects
+
+  ported/              features of other open mods, changed to fit.     Part 2 (MIT) and licenses/ported
+                       Our changes inside these files are MIT too.
   src/                 Kerosene's source, changed for nocat.menu.       Part 2 (MIT)
                        Our changes inside these files are MIT too.
   include/             Kerosene's addon header, unchanged               Part 2 (MIT)
@@ -44,13 +51,15 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE FILES OR THEIR USE.
 Part 1 is only about our own files. It takes away nothing that the licenses below give you.
 
 
-PART 2: KEROSENE (src/, include/, data/*.txt, data/locales/)
-============================================================
+PART 2: KEROSENE (src/, ported/, include/, data/*.txt, data/locales/)
+=====================================================================
 
 MIT License
 
 Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
 Changes: Copyright (c) 2026 nocat.menu
+
+(ported/: each file names the projects it comes from. Their copyright lines and licences are in licenses/ported/.)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -98,6 +107,16 @@ licenses/Kerosene-CREDITS.md. The ones that ask to be named:
       Modmee (https://github.com/Modmee/modmee-character-editor). Their notice is in licenses/Kerosene-THIRD-PARTY.txt
   VISE by letilav0 (https://github.com/letilav0/VISE), Copyright (c) 2026 letilav0, MIT
       findings used by Kerosene, and the entity pool layout in nocat/pools.cpp. The MIT text is the one in Part 2
+  VICERPF, MIT
+      carview/parts/cpp reads car models the way it does: licenses/VICERPF-LICENSE.txt
+  miniz (licenses/miniz-LICENSE.txt), cgltf (licenses/cgltf-LICENSE.txt), both MIT, and stb_image (public domain or MIT, in the file)
+      in carview/parts/cpp/third_party and carview/renderer/third_party
+  Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter), SIL Open Font License 1.1
+      data/ui2/inter_*.ttf, changed: licenses/Inter-OFL.txt
+  Input Prompts by Kenney (https://kenney.nl), CC0
+      data/ui2/bt_*.png
+  Material Symbols, Google (https://github.com/google/material-design-icons), Apache License 2.0
+      data/ui/ic_*.png and data/ui2/ic_*.png, drawn as pictures and coloured: licenses/Apache-2.0.txt
   MinGW-w64 runtime, winpthreads and the GCC runtime library
       only in a finished nocat.asi, which is linked with them: licenses/MinGW-*.txt and GCC-runtime-exception.txt
 

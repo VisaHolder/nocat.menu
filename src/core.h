@@ -90,10 +90,17 @@ const std::string& gameSessionId();            // this run of the game (start ti
 // SDL, PlayStation pads included), else from XInput. False without a pad.
 struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry; };
 bool padState(Pad* out);
+// 0.14.5 (#341): padState, for what follows the pad as the game gets it rather than taking it for Kerosene (Auto
+// Drive's takeover, an animal's own walk, Brake Power, the drivetrain's pedals and steering). With settings.ini
+// pad_input=0, where padState reads nothing, this still reads ViceHook's getPadState or XInput (not the HID reader).
+bool padFollow(Pad* out);
 // 0.14.0: HANDLER runs on the script thread just before a ViceHook reload (Insert, Reset Kerosene, an update) unloads
 // Kerosene: natives work there, nothing may wait (ViceHook 0.10.0's unloadHandlerRegister). False: this ViceHook has
 // none (the module's DLL_PROCESS_DETACH is then all there is). Several may be registered; they run in that order.
 bool onPluginUnload(void (*handler)());
+// SIZE bytes that outlive this copy of Kerosene: the next one after a reload gets the same ones by the same NAME (zeros the first
+// time). For what a reload would otherwise leave half done in the game. nullptr: not available.
+void* keptMemory(const wchar_t* name, size_t size);
 int padFamily();  // the face-button style of the pad pressed last: 0 Xbox (A/B), 1 PlayStation (cross/circle), 2 Nintendo
 
 // key=value file with [no sections]; keeps unknown keys when saving.
@@ -133,19 +140,30 @@ namespace pads {
 // Bluetooth, read only), merged into *io (buttons OR-ed, triggers max, the stick pushed furthest). family: set to the
 // style of a pad with a button down (1 PlayStation, 2 Nintendo). False without such a pad.
 bool readHid(util::Pad* io, int* family);
+// settings.ini pad_input (on unless it says 0). Off: the pads are the game's altogether. util::padState reads nothing
+// (so no pad opens or moves the menu, fires a combo or flies a camera), ViceHook's pad buttons are dropped in the
+// keyboard handler, and every keep below is a no-op: the game gets every button, stick and trigger, always.
+bool enabled();
 int connectedFamily();  // 1 a PlayStation pad is connected, else 2 a Switch Pro, else 0
+int shownFamily();      // nocat: the same for a pad that only comes as an Xbox pad: 1 when a remapper hides a PlayStation pad behind it
+bool foreignPad(util::Pad* out);  // nocat: a pad we have no layout for, as the layer hands it to the game; false without one, or while the keyboard is used
 void padSeen();         // some pad was read (the GameInput filter waits for one)
 void keepFromGame();    // this frame: the game's GameInput reading leaves out the d-pad, A and B (lapses after 0.4 s)
 // 0.12.0, this frame (Spooner Mode, the Detached Freecam, Ghost Observer, Noclip): the game gets no pad buttons, no
 // triggers and no left stick, and with rightStick no right stick either, so a frozen character doesn't walk on the spot;
 // Kerosene still reads them all (util::padState). Lapses 0.4 s after the last frame it's asked for.
 void keepCameraPad(bool rightStick);
+void keepTriggers();  // the triggers alone kept from the game, 0.2 s past the last call
 bool cameraPadKept();   // keepCameraPad reaches the game's pad reading (its stub is in): else the game still turns its camera
 // 0.13.0, the pad combo guard (ui.cpp, every frame): the game's pad reading leaves out `hide` (XInput bits) until the
 // next call, and gets `pass` for passMs from now (a button that turned out not to be a combo, handed on). False where
 // the GameInput filter isn't in (then the game reads the buttons as before). 0.13.1 (#258): it lapses by itself 250 ms
 // after the last call, so the game's pause menu (which stops Kerosene's frames) gets every button.
 bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs);
+// The radio wheel (ported/ported_radio.cpp), every frame: these buttons (XInput bits) and the right stick kept from the game; 0 lets go.
+bool wheelPad(uint32_t hide, bool rightStick);
+uint32_t wheelButtons();  // what it keeps now
+bool navTaken();          // something of ours has the d-pad (pads::block): a list, a train's doors, the menu
 // 0.13.1 (#258): the buttons the layer hands the game right now, before Kerosene's filter (XInput bits): a pad's, and
 // the stand-in pad larp and its forks build from the keyboard. False: the layer has no pad reading to ask.
 bool layerButtons(uint32_t* xinput);
@@ -279,6 +297,11 @@ struct Item {
     std::shared_ptr<const RowRef> ref;
     std::shared_ptr<const Thing> thing;  // 0.13.0: the thing this row stands for (Menu::thing), if any
     std::function<uint32_t()> swatch;    // 0.13.5: a colour drawn as a small chip before its value (the Theme Studio)
+    // A list whose options used to be rows of their own (a clothing piece's colors): the name each one's row had, and what
+    // brings an option up without using it. Favorites and Key Bindings keep that name, so those saved before still work
+    // and a new one is for the color it was added on.
+    std::function<std::string(int)> optKey;
+    std::function<void(int)> showOpt;
     bool adjustable() const { return type == Type::Toggle || type == Type::Int || type == Type::Float || type == Type::List; }
 };
 
@@ -319,6 +342,7 @@ struct Menu {
     Menu& onEnter(std::function<void()> fn);     // the last item (a list): run fn on select, not on each change
     Menu& noSave();                              // the last item isn't remembered between sessions (Remember Options)
     Menu& quietRestore();                        // the last item comes back without its change code running (Remember Options)
+    Menu& optionKeys(std::function<std::string(int)> key, std::function<void(int)> show = nullptr);  // Item::optKey, showOpt
     Menu& keyNames();                            // the last List's options are key names: shown as on the key ("None" translated)
     Menu& saveAs(std::string key);               // the last item's name in settings.ini, when its label is built or translated
     Menu& markNew(const char* version);          // the last item is new in `version` ("0.11.0"): a NEW tag until it's seen
@@ -328,6 +352,10 @@ struct Menu {
 };
 
 int create(const char* title, const char* image = nullptr);
+std::string rowKey(const Item& it);                    // the row's key, as Favorites and Key Bindings keep it (Item::optKey)
+bool isRow(const Item& it, const std::string& key, int* option);  // key is this row's, or an option's of it (-1: the row's)
+int rowByKey(const std::vector<Item>& items, const std::string& key, int* option);  // the row isRow finds (-1: none), an option's before a row's
+void showOption(int menu, int index, int option);      // that option brought up, not used
 Menu& get(int id);
 void push(int id);
 void pop();
@@ -364,8 +392,13 @@ int selected();                   // the selected row of the current page, -1 if
 // with a card: the module's code fills it each frame it's drawn (true: show it). tex -1: no picture (note says why);
 // loading true: the picture is on its way (the card keeps its last one a moment, no flicker). From kipavy's side card
 // (pull request #221).
-struct Card { int tex = -1; float aspect = 2.f; bool loading = false; std::string title, note; std::vector<std::string> tags; };  // title "": the row's name
+// iconAspect (0.14.2, afkarxyz's #151): above 0, tex is the game's inventory art (transparent; width / height), fitted on
+// the card's backdrop instead of filling it (weapons, items, props).
+struct Card { int tex = -1; float aspect = 2.f; bool loading = false; std::string title, note; std::vector<std::string> tags; float iconAspect = 0.f; };  // title "": the row's name
 void cardFor(const char* kind, std::function<bool(const std::string& id, Card* out)> fill);
+// 0.14.2 (Daniel210191's #257): the same card for the ScooterBros phone app, on the left, level with the minimap, while
+// the menu is closed (vpreview::drawPhone). Draws nothing while the menu shows or in clean recording mode.
+void drawPhoneCard(const Card& c);
 void select(int index);           // selects that row of the current page (scrolled into view)
 bool currentRef(RowRef* out);     // where the selected row is (a copy: where its original is); false if nothing is selected
 bool currentPageRef(RowRef* out); // the page shown, as the link that opens it; false on the Main Menu or when not known
@@ -385,6 +418,10 @@ void shutdownInput();             // DllMain's detach: the game window's key mes
 void onKeyboard(DWORD key, WORD repeats, BYTE scan, BOOL ext, BOOL alt, BOOL wasDown, BOOL isUp);
 bool keyDown(int vk);
 bool keyPressed(int vk);  // went down this frame
+// A key the game window's own messages say is held now. Unlike GetAsyncKeyState it never stays down when Windows missed a
+// release: losing the focus clears it (#611).
+bool keyMessageDown(int vk);
+bool chatTyping();        // another program types in the game window (its property "nocat.typing"): the keys are not ours
 // 0.13.5 (addon API 1.3, input.cpp): the pad as pollPad read it this frame (false: none, or the game isn't in front),
 // its buttons as the menu sees them (LT / RT bits too) this frame and last, whether the last press was on a pad, and
 // the text key presses typed (in the player's layout) since takeTyped last ran, collected while collectTyped(true).
@@ -392,6 +429,7 @@ bool padReading(util::Pad* out);
 int padBitsNow();
 int padBitsPrev();
 bool usingPad();
+bool padHints();  // nocat: usingPad, for a line of button hints (the lab holds it for its pictures)
 void collectTyped(bool on);
 std::string takeTyped();
 // Modifiers (Key Bindings' combinations, 0.11.0): held when a key was last pressed, held now, held with the key a
@@ -444,11 +482,10 @@ void panelHGrad(float x, float y, float w, float h, uint32_t l, uint32_t r);
 void panelVGrad(float x, float y, float w, float h, uint32_t top, uint32_t bot);
 
 struct Settings {
-    int menuSide = 0;           // nocat.menu: 0 left, 1 right
-    float menuSize = 0.6f;      // nocat.menu: Menu Size, 0.5 to 1 (the phone is nearly as tall as the screen at 1)
     bool skipTitle = false;     // nocat.menu: straight into your save, from the next start
-    int menuColor = 2;          // nocat.menu: the picture at the top and the highlight, 1 to 4
-    int menuStyle = 0;          // nocat.menu: 0 ask on the first start, 1 the phone, 2 a normal menu
+    int menuColor = 1;          // nocat.menu: the switches and the selected icon, 1 to 4
+    int menuSide = 0;           // nocat.menu: 0 left, 1 right
+    float menuSize = 0.6f;      // nocat.menu: Menu Size, 0.5 to 1
     float x = 0.030f, y = 0.070f, width = 0.250f;
     int accent = 5;             // Christmas (Limited), the holiday default
     bool showLogo = true;
@@ -460,6 +497,7 @@ struct Settings {
     bool showHints = false;     // footer key hints (nocat.menu: off, the menu stays clean)
     bool warnings = false;      // 0.13.1: warning and error notifications on screen (off: in ViceHook.log only)
     bool pictures = true;       // picture previews beside the menu (0.13.0: the vehicles' own pictures)
+    bool scooterPreview = true; // 0.14.2 (#257): the card in the ScooterBros phone app, apart from the menu's
     bool pricedown = true;      // page titles in Pricedown (Kerosene\pricedown letter images)
     std::string language = "en-US";  // locale file selected for the next plugin reload
     bool newTags = true;        // NEW tags on what's new in this version (0.11.0)
@@ -542,6 +580,7 @@ constexpr int kPadLT = 0x0400, kPadRT = 0x0800;
 int padCombo(Hotkey h);                       // the combo in effect: the one you picked; the menu's is RB + d-pad left until then; 0 none
 std::string padComboName(int combo, bool forIni = false);
 std::string padButtonName(int bit);           // 0.12.0: one button (XInput bit, kPadLT / kPadRT) in the labels of the pad in use  // "RB + Left" in the labels of the pad in use; "RB+Left" for settings.ini
+std::string padWords(std::string s);  // a text with the button names of the pad in use: {A}, {Down}, and LB, RT... as whole words
 int padComboFromName(const std::string& s);  // padComboName's inverse (settings.ini names); 0 unless two known buttons
 bool reservedPad(int combo, std::string* who);  // a combo another mod uses (ViceMenu: RB + d-pad right)
 bool padComboHeld(int combo);                 // both buttons down now
@@ -552,7 +591,6 @@ bool captureLonePad();                        // picking a key: a single pad but
 // Kerosene\themes\*.ini file, in name order. settings.accent indexes this combined list.
 std::vector<std::string> themeNames();
 int themeCount();
-void setMenuStyle(int style);             // nocat.menu: 1 the phone, 2 a normal menu, with its theme
 std::string themeFile(int idx);           // "" for a built-in theme
 int themeByFile(const std::string& file); // -1 if that file isn't there
 // 0.13.5, for the Theme Studio (studio.cpp). A theme by its index (settings.accent): its file, name and folder.

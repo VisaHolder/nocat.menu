@@ -101,7 +101,7 @@ bool headerAt(uintptr_t p, MapHeader &h) {
     return loadAt(p, h) && h.type == arena.mapType && h.stride == sizeof(Entry) && h.count && h.count <= h.capacity &&
            h.capacity <= 256 && arena.contains(p, sizeof(h) + h.capacity * sizeof(Entry));
 }
-bool resolve(Binding b, int who, Record &r, uintptr_t &field) {
+bool resolve(Binding b, int who, Record &r, uintptr_t &field, uint32_t *ownerDate = nullptr, uintptr_t *ownerOut = nullptr) {
     MapHeader h;
     Entry e;
     Owner owner;
@@ -110,9 +110,16 @@ bool resolve(Binding b, int who, Record &r, uintptr_t &field) {
         owner.scope != scopes[who] || !arena.contains(owner.physique, sizeof(uintptr_t) + sizeof(Record)))
         return false;
     field = owner.physique + sizeof(uintptr_t);
-    return loadAt(field, r) && r.character == characters[who] && allowed(who, Strength, r.strength) &&
-           allowed(who, Cardio, r.cardio) && r.weight >= 0 && r.weight <= 3 && r.body >= 0 &&
-           r.body <= 4 * highest(who, Strength) + 3 && r.focusLevel >= 0 && r.focusLevel <= 3 && r.focusPoints >= 0;
+    if (!loadAt(field, r) || r.character != characters[who] || !allowed(who, Strength, r.strength) ||
+        !allowed(who, Cardio, r.cardio) || r.weight < 0 || r.weight > 3 || r.body < 0 ||
+        r.body > 4 * highest(who, Strength) + 3 || r.focusLevel < 0 || r.focusLevel > 3 || r.focusPoints < 0)
+        return false;
+    if (ownerDate) {
+        uint32_t d = 0;
+        *ownerDate = loadAt(e.owner + 0x60, d) ? d : 0;
+    }
+    if (ownerOut) *ownerOut = e.owner;
+    return true;
 }
 void inspectMap(uintptr_t p) {
     MapHeader h;
@@ -150,7 +157,7 @@ void syncStat(int who, Skill skill, int level) {
 // unnamed natives sit beside GET_ATTRIBUTE_RANK / SET_ATTRIBUTE_BASE_RANK in the 1.0.2.1 executable and take the same
 // attribute numbers, for a character rather than a ped, so they work for the lead you aren't playing too.
 constexpr uint64_t kCharId = 0x0cde8acb5d22736dull, kAttrGet = 0x5bea2e0b99571f5aull, kAttrSet = 0xc9441974e6fa0bd7ull;
-constexpr int kAttrWeight = 14, kAttrMuscle = 29, kAttrMaxHealth = 30, kAttrMaxStamina = 31;
+constexpr int kAttrFocus = 3, kAttrWeight = 14, kAttrMuscle = 29, kAttrMaxHealth = 30, kAttrMaxStamina = 31, kAttrMaxFocus = 33;
 constexpr int kAttrMax = 1000;  // a rank above this is not a rank: nothing is written from it
 int characterId(int who) {
     if (who < 0 || who > 1 || !game::nativeOk(kCharId) || !game::nativeOk(kAttrGet) || !game::nativeOk(kAttrSet))
@@ -186,23 +193,31 @@ void syncAppearance(int who, int level) {
     setAttribute(who, id, kAttrMuscle, target);
 }
 // A level set here skips the game's settlement, and with it the reward item it would hand out (or take back): +10 to
-// max health per regular strength level, +10 to max stamina per cardio level. Applied as the difference, so a level
-// the game itself moved and a lock put back nets out the same as in play. Lucia's special strength index adds nothing.
+// max health per regular strength level, +10 to max stamina per cardio level, +10 to max focus per focus level
+// (shared::func_3DCECF: attributes 30/31/33 paired with 0/1/3). Applied as the difference, so a level the game itself
+// moved and a lock put back nets out the same as in play. Lucia's special strength index adds nothing.
 void syncRewards(int who, Skill skill, int from, int to) {
-    if (skill == Focus)
-        return;
     const int steps = std::min(to, kTopRegular) - std::min(from, kTopRegular);
-    const int id = steps ? characterId(who) : -1;
-    if (id < 0)
+    if (!steps)
         return;
-    const int which = skill == Strength ? kAttrMaxHealth : kAttrMaxStamina;
-    const int old = attribute(id, which);
-    if (old < 1 || !sane(old))
+    const int which = skill == Strength ? kAttrMaxHealth : skill == Cardio ? kAttrMaxStamina : kAttrMaxFocus;
+    const char *label = skill == Strength ? "max health" : skill == Cardio ? "max stamina" : "max focus";
+    const int id = characterId(who);
+    const int old = id >= 0 ? attribute(id, which) : -1;
+    if (id < 0 || old < 1 || !sane(old)) {
+        util::log("training: %s %s reward skipped (id=%d old=%d)", who ? "Lucia" : "Jason", label, id, old);
         return;
+    }
+    // Read current Focus before changing Max Focus so any game-side rank adjustment cannot double-apply the delta.
+    const int oldCur = skill == Focus ? attribute(id, kAttrFocus) : -1;
     const int target = std::min(kAttrMax, std::max(1, old + steps * kRewardPerLevel));
     setAttribute(who, id, which, target);
-    util::log("training: %s %s reward %d -> %d (%+d levels)", who ? "Lucia" : "Jason",
-              skill == Strength ? "max health" : "max stamina", old, target, steps);
+    if (skill == Focus && sane(oldCur)) {
+        const int deficit = std::max(0, old - oldCur);
+        const int curTarget = std::clamp(target - deficit, 0, target);
+        setAttribute(who, id, kAttrFocus, curTarget);
+    }
+    util::log("training: %s %s reward %d -> %d (%+d levels)", who ? "Lucia" : "Jason", label, old, target, steps);
 }
 bool replaceBytes(uintptr_t field, const void *before, const void *after, size_t size) {
 #if defined(_WIN32)
@@ -218,7 +233,251 @@ bool replaceBytes(uintptr_t field, const void *before, const void *after, size_t
     return true;
 #endif
 }
+struct WorkListHeader {
+    uintptr_t type;
+    uintptr_t array;
+    uint32_t count;
+};
+struct WorkArrayHeader {
+    uintptr_t type;
+    uint32_t length;
+    uint32_t capacity;
+    uint32_t elemSize;
+    uint32_t flags;
+    uint64_t elemGcDesc;
+    uintptr_t elemType;
+};
+struct WorkEntry {
+    uint32_t date;
+    int32_t points;
+};
+static_assert(sizeof(WorkArrayHeader) == 0x28 && sizeof(WorkEntry) == 8 && offsetof(WorkListHeader, count) == 0x10);
+// Syncs ScriptCharacterPhysique's effort work-list (f_58 strength, f_60 cardio, f_68 focus).
+// The game's maintenance handler recomputes points from this list on every tick, overwriting raw writes to Record.
+// training::write() runs on ViceHook's script fiber, serialized with story VM ticks, so replaceBytes has no concurrent writer.
+bool syncWorkList(int who, uintptr_t physiqueObj, Skill skill, int desiredPoints, uint32_t ownerDate, uint32_t updateStamp) {
+    const char *skillName = skill == Strength ? "strength" : skill == Cardio ? "cardio" : "focus";
+    const size_t listOffset = skill == Strength ? 0x58 : skill == Cardio ? 0x60 : 0x68;
+    uintptr_t listPtr = 0;
+    if (!loadAt(physiqueObj + listOffset, listPtr))
+        return false;
+    if (!listPtr)
+        return true;
+    WorkListHeader list{};
+    if (!loadAt(listPtr, list) || !list.array)
+        return false;
+    WorkArrayHeader arr{};
+    if (!loadAt(list.array, arr))
+        return false;
+    if (arr.length == 0 || arr.length > 4096 || arr.capacity < arr.length || arr.capacity > 4096 ||
+        arr.elemSize != sizeof(WorkEntry) || (arr.flags & 1u) != 0 || (arr.elemGcDesc & 7ull) != 1ull ||
+        list.count > arr.length || !arena.contains(list.array, sizeof(WorkArrayHeader) + size_t(arr.length) * sizeof(WorkEntry))) {
+        util::log("training: %s %s work list skipped (len=%u cap=%u elem=%u flags=0x%X gc=0x%llX count=%u)",
+                  who ? "Lucia" : "Jason", skillName, arr.length, arr.capacity, arr.elemSize, arr.flags,
+                  static_cast<unsigned long long>(arr.elemGcDesc), list.count);
+        return false;
+    }
+    constexpr size_t elemBase = sizeof(WorkArrayHeader);
+    const uint32_t prevCount = list.count;
+    if (desiredPoints == 0) {
+        if (prevCount != 0) {
+            const uint32_t zero = 0;
+            if (!replaceBytes(listPtr + offsetof(WorkListHeader, count), &prevCount, &zero, sizeof(zero)))
+                return false;
+        }
+        util::log("training: %s %s work list synced (base=+0x28, len=%u, count %u -> 0, points 0)",
+                  who ? "Lucia" : "Jason", skillName, arr.length, prevCount);
+        return true;
+    }
+    WorkEntry existing{};
+    if (!loadAt(list.array + elemBase, existing))
+        return false;
+    uint32_t stamp = ownerDate;
+    if (!stamp && prevCount > 0) {
+        WorkEntry latest{};
+        if (loadAt(list.array + elemBase + size_t(prevCount - 1) * sizeof(WorkEntry), latest) && latest.date)
+            stamp = latest.date;
+        else if (existing.date)
+            stamp = existing.date;
+    }
+    if (!stamp)
+        stamp = updateStamp;
+    const WorkEntry next{stamp, desiredPoints};
+    const bool entryWritten = std::memcmp(&existing, &next, sizeof(next)) != 0;
+    if (entryWritten && !replaceBytes(list.array + elemBase, &existing, &next, sizeof(next)))
+        return false;
+    if (prevCount != 1) {
+        const uint32_t one = 1;
+        if (!replaceBytes(listPtr + offsetof(WorkListHeader, count), &prevCount, &one, sizeof(one))) {
+            if (entryWritten)
+                replaceBytes(list.array + elemBase, &next, &existing, sizeof(existing));
+            return false;
+        }
+    }
+    util::log("training: %s %s work list synced (base=+0x28, len=%u, count %u -> 1, points %d, date=0x%X)",
+              who ? "Lucia" : "Jason", skillName, arr.length, prevCount, desiredPoints, stamp);
+    return true;
+}
 } // namespace
+
+// Never Hungry, Xbox 1.0.2.1. See research/training/NOTES.md.
+// This follows the actor's own simulation clock. No wall-clock arithmetic or
+// guessed stats, no direct HP changes and no writes to the HUD or sleep state.
+namespace {
+constexpr int kMealEvent = 9;
+constexpr int kHungerSeconds = 28 * 3600;
+constexpr int kMealRefresh = 12 * 3600;
+static_assert(kMealRefresh < kHungerSeconds);
+static_assert(offsetof(Record, weightPoints) == 0x0c && offsetof(Record, weightChange) == 0x10);
+
+struct MealEvent { int32_t time, kind; };
+struct EventList { uintptr_t type, array; uint32_t size; };
+struct EventArray {
+    uintptr_t type;
+    uint32_t capacity, unused, stride;
+    uint8_t rest[20];
+};
+static_assert(sizeof(MealEvent) == 8 && sizeof(EventArray) == 0x28 &&
+              offsetof(EventArray, stride) == 0x10 && offsetof(EventList, size) == 0x10);
+
+struct MealView {
+    uintptr_t owner = 0, record = 0, slot = 0;
+    int32_t clock = 0, meal = 0, pending = 0;
+    float balance = 0;
+};
+enum class MealState { Off, Waiting, Locating, Hold, Recheck, Ready };
+struct MealTrace {
+    MealState state = MealState::Off;
+    int lead = -1;
+    unsigned meals = 0, calories = 0, gains = 0;
+    double lastReport = -100;
+};
+MealTrace mealTrace;
+
+void noteMeal(MealState state, int who, double now) {
+    // A switch/load may invalidate the record briefly. Report status changes,
+    // but do not spam the log while the game is busy or an arena is ambiguous.
+    if (state == mealTrace.state && who == mealTrace.lead) return;
+    if (state != MealState::Off && state != MealState::Ready && now >= mealTrace.lastReport &&
+        now - mealTrace.lastReport < 3.0) return;
+    const char *labels[] = {"off", "waiting-for-story-lead", "locating", "simulation-paused",
+                            "waiting-for-valid-record", "active"};
+    util::log("never-hungry: %s lead=%s meals=%u surplus=%u pending=%u", labels[int(state)],
+              who == 0 ? "Jason" : who == 1 ? "Lucia" : "-", mealTrace.meals, mealTrace.calories, mealTrace.gains);
+    mealTrace.state = state;
+    mealTrace.lead = who;
+    mealTrace.lastReport = now;
+}
+
+bool activeLead(int who) {
+    if (who < 0 || who > 1 || getGameVersion() != KEROSENE_GAME_BUILD ||
+        STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() || CAM::IS_SCREEN_FADED_OUT()) return false;
+    const Ped p = game::me();
+    return p.valid() && game::exists(p) && !PED::IS_PED_DEAD_OR_DYING(p, TRUE) &&
+           game::lead() == 1 - who && playing(who);
+}
+
+// Validate every link. A new session, duplicate key, stale owner, partial list,
+// invalid clock or unrecognized physique must never be "repaired" by guessing.
+MealState mealView(int who, MealView &v) {
+    Record r{};
+    if (!resolve(bound[who], who, r, v.record, nullptr, &v.owner)) return MealState::Recheck;
+    uint32_t hold = 0;
+    if (!loadAt(v.owner + 0x58, hold)) return MealState::Recheck;
+    if (hold != 0) return MealState::Hold;
+    if (!loadAt(v.owner + 0x60, v.clock) || v.clock <= 0 ||
+        !loadAt(v.owner + 0x7c, v.meal) || v.meal <= 0 ||
+        !(r.weightChange >= -50.f && r.weightChange <= 125.f) ||
+        r.weightPoints < -1 || r.weightPoints > 1) return MealState::Recheck;
+    v.pending = r.weightPoints;
+    v.balance = r.weightChange;
+
+    uintptr_t listPtr = 0;
+    EventList list{};
+    EventArray array{};
+    if (!loadAt(v.record - sizeof(uintptr_t) + 0x70, listPtr) ||
+        !loadAt(listPtr, list) || !list.type || !list.size ||
+        !loadAt(list.array, array) || !array.type || array.stride != sizeof(MealEvent) ||
+        array.capacity > 64 || list.size > array.capacity ||
+        !arena.contains(list.array, sizeof(array) + array.capacity * sizeof(MealEvent)))
+        return MealState::Recheck;
+    const uintptr_t first = list.array + sizeof(array);
+    MealEvent entries[64];
+    if (!copyBytes(first, entries, list.size * sizeof(MealEvent))) return MealState::Recheck;
+    for (uint32_t i = 0; i < list.size; ++i) {
+        const auto &e = entries[i];
+        if (e.kind != kMealEvent) continue;
+        if (v.slot || e.time != v.meal) return MealState::Recheck;
+        v.slot = first + sizeof(MealEvent) * i;
+    }
+    return v.slot ? MealState::Ready : MealState::Recheck;
+}
+
+// Write only to an existing entry owned by the currently controlled lead.
+// A normal meal updates this same time. Game Modes will recompute the status
+// bits and the recovery multiplier itself on the next simulation update.
+MealState settleMeal(int who, double now) {
+    if (!activeLead(who)) return MealState::Waiting;
+    MealView original{};
+    auto state = mealView(who, original);
+    if (state != MealState::Ready) return state;
+    const int64_t age = int64_t(original.clock) - original.meal;
+    const bool renew = age >= kMealRefresh;
+    const bool surplus = original.balance > 0.f;
+    const bool pendingGain = original.pending == 1;
+    if (!renew && !surplus && !pendingGain) return MealState::Ready;
+
+    // Re-resolve the full chain before changing anything. A new meal or
+    // reallocation during the read is picked up at the next poll instead.
+    const Arena live = currentArena();
+    MealView check{};
+    if (!arena.base || live.base != arena.base || live.size != arena.size || live.mapType != arena.mapType ||
+        !activeLead(who) || mealView(who, check) != MealState::Ready || check.owner != original.owner ||
+        check.record != original.record || check.slot != original.slot || check.meal != original.meal ||
+        check.clock != original.clock || check.pending != original.pending || check.balance != original.balance)
+        return MealState::Recheck;
+
+    // Event 2 and the food effects are left to the game. Zero is the neutral
+    // balance used by Game Modes. Leave deficits and pending losses alone.
+    const int32_t neutralStep = 0;
+    const float neutralBalance = 0.f;
+    if (surplus) {
+        if (!replaceBytes(check.record + offsetof(Record, weightChange), &check.balance, &neutralBalance,
+                          sizeof(neutralBalance))) return MealState::Recheck;
+        ++mealTrace.calories;
+    }
+    if (pendingGain) {
+        if (!replaceBytes(check.record + offsetof(Record, weightPoints), &check.pending, &neutralStep,
+                          sizeof(neutralStep))) return MealState::Recheck;
+        ++mealTrace.gains;
+    }
+    if (renew) {
+        MealEvent row{};
+        if (!loadAt(check.slot, row) || row.kind != kMealEvent || row.time != check.meal ||
+            !replaceBytes(check.slot, &row.time, &check.clock, sizeof(row.time))) return MealState::Recheck;
+        ++mealTrace.meals;
+    }
+    if (renew || (surplus && mealTrace.calories == 1) || (pendingGain && mealTrace.gains == 1) ||
+        now - mealTrace.lastReport >= 60.0) {
+        util::log("never-hungry: %s meal_age=%llds refreshed=%d balance=%.2f positive_step=%d totals=%u/%u/%u",
+                  who ? "Lucia" : "Jason", static_cast<long long>(age), int(renew), double(check.balance), int(pendingGain),
+                  mealTrace.meals, mealTrace.calories, mealTrace.gains);
+        mealTrace.lastReport = now;
+    }
+    return MealState::Ready;
+}
+} // namespace
+
+void maintainNutrition(double now, int who, unsigned mask) {
+    if (!player::state().neverHungry) {
+        noteMeal(MealState::Off, -1, now);
+        mealTrace = {};
+        return;
+    }
+    if (who < 0 || who > 1) { noteMeal(MealState::Waiting, -1, now); return; }
+    if (!(mask & (1u << who))) { noteMeal(MealState::Locating, who, now); return; }
+    noteMeal(settleMeal(who, now), who, now);
+}
 
 void forgetLocation() {
     arena = {};
@@ -300,23 +559,39 @@ bool read(int who, Skill skill, Value &result) {
 bool write(int who, Skill skill, Value desired) {
     Record r;
     uintptr_t base;
+    uint32_t ownerDate = 0;
     const auto live = currentArena();
     if (!arena.base || live.base != arena.base || live.size != arena.size || live.mapType != arena.mapType || who < 0 || who > 1 ||
-        !allowed(who, skill, desired) || !resolve(bound[who], who, r, base))
+        !allowed(who, skill, desired) || !resolve(bound[who], who, r, base, &ownerDate))
         return false;
     const auto old = skillValue(r, skill);
     const size_t bytes = skill == Focus ? 2 * sizeof(int) : sizeof(Value);
     const uintptr_t field = base + (skill == Strength ? offsetof(Record, strength)
                                     : skill == Cardio ? offsetof(Record, cardio)
                                                       : offsetof(Record, focusLevel));
-    if (!(old == desired) && !replaceBytes(field, &old, &desired, bytes))
+    const bool recordChanged = !(old == desired);
+    if (recordChanged && !replaceBytes(field, &old, &desired, bytes))
         return false;
+    bool bodyChanged = false;
+    int shape = r.body;
     if (skill == Strength) {
         // Types 0..15 cover four strength and four weight grades. Lucia's
         // fifth strength grade has just one presentation, type 16, at any weight.
-        const int shape = std::min(16, 4 * desired.level + r.weight);
-        if (shape != r.body && !replaceBytes(base + offsetof(Record, body), &r.body, &shape, sizeof(shape))) {
-            if (!(old == desired))
+        shape = std::min(16, 4 * desired.level + r.weight);
+        if (shape != r.body) {
+            if (!replaceBytes(base + offsetof(Record, body), &r.body, &shape, sizeof(shape))) {
+                if (recordChanged)
+                    replaceBytes(field, &desired, &old, bytes);
+                return false;
+            }
+            bodyChanged = true;
+        }
+    }
+    if (old.points != desired.points || old.level != desired.level) {
+        if (!syncWorkList(who, base - sizeof(uintptr_t), skill, desired.points, ownerDate, uint32_t(r.updateStamp))) {
+            if (bodyChanged)
+                replaceBytes(base + offsetof(Record, body), &shape, &r.body, sizeof(r.body));
+            if (recordChanged)
                 replaceBytes(field, &desired, &old, bytes);
             return false;
         }
@@ -339,8 +614,8 @@ bool fitness(int who, Fitness &out) {
         const int v = attribute(id, which);
         return sane(v) ? v : -1;
     };
-    out = {get(kAttrMaxHealth), get(kAttrMaxStamina), get(kAttrMuscle), get(kAttrWeight)};
-    return out.maxHealth >= 0 || out.maxStamina >= 0 || out.muscle >= 0 || out.weight >= 0;
+    out = {get(kAttrMaxHealth), get(kAttrMaxStamina), get(kAttrMaxFocus), get(kAttrMuscle), get(kAttrWeight)};
+    return out.maxHealth >= 0 || out.maxStamina >= 0 || out.maxFocus >= 0 || out.muscle >= 0 || out.weight >= 0;
 }
 #ifndef _WIN32
 size_t testScannedBytes() { return testScanned; }

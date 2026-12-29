@@ -1,6 +1,12 @@
 // Kerosene - World controls, Time & Weather, Mission.
 #include "kerosene.h"
 
+#include "seh.h"
+namespace nocat::ported_extra { bool fastClock(bool on); }
+namespace nocat::ported_scene { bool clockHeld(); }  // a City Look stands still
+namespace nocat::ported_modes { bool clockHeld(); }  // Zombies' night
+namespace nocat::ported_zworld { bool on(); bool empties(int which, int row); bool clockHeld(); bool settling(); }  // Zombie World
+#include "../nocat/feud.h"
 namespace world {
 namespace {
 // ---- world ----
@@ -9,10 +15,136 @@ bool g_spareMission = true;
 int g_traffic = 4, g_peds = 4, g_gravity = 0, g_clearR = 1, g_clearWhat = 0;
 const float kDensity[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
 const char* const kDensityNames[] = {"None", "x0.25", "x0.5", "x0.75", "Normal", "x1.5", "x2"};
+const char* const kCrowdNames[] = {"None", "x0.25", "x0.5", "x0.75", "Normal", "Busy", "Packed"};
 const float kClearR[] = {25.f, 50.f, 100.f, 250.f};
 const char* const kClearNames[] = {"25 m", "50 m", "100 m", "250 m"};
 const char* const kClearWhatNames[] = {"Everything", "Peds", "Vehicles"};
-const char* const kGravity[] = {"Normal", "Low", "Very Low", "None"};
+const char* const kGravity[] = {"Normal", "Low", "Very Low", "Moon"};
+// The physics' own function takes the gravity as a vector. It keeps the strength and gives every car its share, but a car would then have about the
+// square of it (once in the world, once in the car): so the cars' part is called once more with 1. Each function is compared byte by byte first
+// (-1: an address inside, not compared), and a car slot without a model yet would fault: then it waits for the next frame.
+namespace pull {
+constexpr float kSteps[] = {9.8f, 7.5f, 5.f, 2.6f}, kNormal = 9.8f;  // gentler than 6, 3 and 1.6: the owner wants these
+constexpr uint32_t kSetAt = 0x59B2640, kResetAt = 0x59B2620, kCarsAt = 0x1CA5040, kCarAt = 0x11D9480, kStrengthAt = 0x6DD5D7C, kPoolAt = 0x99AAD98;
+constexpr uint32_t kMaxCars = 0x20000, kCarGravity = 0x448;  // the pool's index mask + 1; where a car keeps its share
+constexpr short kSetCode[] = {
+    0xC5, 0xF8, 0x28, 0x01, 0xC5, 0xE8, 0x57, 0xD2, 0xC4, 0xE2, 0x79, 0x18, 0x25, -1, -1, -1, -1, 0xC5, 0xF8, 0x59, 0xC8, 0xC4, 0xE3, 0x71, 0x0C, 0xCA, 0x08, 0xC5,
+    0xF3, 0x7C, 0xC9, 0xC5, 0xF3, 0x7C, 0xC9, 0xC5, 0xF8, 0x52, 0xD1, 0xC5, 0xE8, 0x59, 0xDA, 0xC5, 0xE0, 0x59, 0xD9, 0xC4, 0xE2, 0x61, 0xAA, 0xE4, 0xC5, 0xFA, 0x10, 0x1D,
+    -1, -1, -1, -1, 0xC4, 0xE2, 0x69, 0x98, 0xE2, 0xC5, 0xE2, 0xC2, 0xD9, 0x02, 0xC5, 0xDA, 0x59, 0xD1, 0xC5, 0xD8, 0x59, 0xC0, 0xC5, 0xE0, 0x54, 0xD2, 0xC4, 0xE2,
+    0x79, 0x18, 0x1D, -1, -1, -1, -1, 0xC5, 0xFA, 0x11, 0x15, -1, -1, -1, -1, 0xC5, 0xE0, 0xC2, 0xC9, 0x01, 0xC5, 0xF0, 0x54, 0xC0, 0xC5, 0xF8, 0x29, 0x05,
+    -1, -1, -1, -1, 0xE9, 0x07, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x48, 0x83, 0xEC, 0x28, 0xC5, 0xFA, 0x10, 0x05, -1, -1, -1, -1,
+    0xE8, 0x0F, 0x00, 0x00, 0x00, 0xE8, -1, -1, -1, -1, 0x90, 0x48, 0x83, 0xC4, 0x28, 0xE9, -1, -1, -1, -1, 0xC5, 0xFA, 0x59, 0x0D, -1, -1, -1, -1,
+    0xC5, 0xE8, 0x57, 0xD2, 0xC5, 0xFA, 0xC2, 0xC2, 0x00, 0xC4, 0xE2, 0x79, 0x18, 0x15, -1, -1, -1, -1, 0xC4, 0xE3, 0x71, 0x4A, 0xC2, 0x00, 0xE9, -1, -1, -1,
+    -1};
+constexpr short kResetCode[] = {
+    0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x28, 0x05, -1, -1, -1, -1, 0x48, 0x8D, 0x4C, 0x24, 0x20, 0xC5, 0xF8, 0x29, 0x01, 0xE8, 0x06, 0x00, 0x00, 0x00, 0x90, 0x48,
+    0x83, 0xC4, 0x38, 0xC3};
+constexpr short kCarsCode[] = {
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0x48, 0x8B, 0x35, -1, -1, -1, -1, 0xC5, 0xFA, 0x11, 0x05, -1, -1, -1, -1, 0x8B,
+    0x46, 0x0C, 0x85, 0xC0, 0x74, 0x31, 0x31, 0xFF, 0x4C, 0x8B, 0x46, 0x28, 0x89, 0xFA, 0x48, 0x8B, 0x0E, 0x81, 0xE2, 0xFF, 0xFF, 0x01, 0x00, 0x45, 0x8B, 0x04, 0x90, 0xC4,
+    0x62, 0x38, 0xF2, 0x46, 0x30, 0x41, 0x0F, 0x95, 0xC0, 0x48, 0x85, 0xC9, 0x41, 0x0F, 0x94, 0xC1, 0x45, 0x08, 0xC1, 0x74, 0x13, 0xFF, 0xC7, 0x39, 0xC7, 0x72, 0xD1, 0xC5,
+    0xF8, 0x28, 0x74, 0x24, 0x20, 0x48, 0x83, 0xC4, 0x38, 0x5F, 0x5E, 0xC3, 0xC5, 0xFA, 0x59, 0x0D, -1, -1, -1, -1, 0x0F, 0xAF, 0x56, 0x08, 0xC5, 0xF8, 0x28, 0xF0,
+    0x48, 0x01, 0xD1, 0xE8, -1, -1, -1, -1, 0x8B, 0x46, 0x0C, 0xC5, 0xF8, 0x28, 0xC6, 0xEB, 0xCC};
+constexpr short kCarCode[] = {
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0x48, 0x8B, 0x41, 0x08, 0xC5, 0xFA, 0x10, 0x3D, -1, -1,
+    -1, -1, 0x48, 0x89, 0xCE, 0xC5, 0xF9, 0x6F, 0xF1, 0x48, 0x83, 0xE0, 0xF0, 0x0F, 0xB6, 0x88, 0xFA, 0x00, 0x00, 0x00, 0x83, 0xF9, 0x07, 0x0F, 0x84, 0xFF, 0x00, 0x00,
+    0x00, 0x83, 0xF9, 0x02, 0x0F, 0x84, 0x15, 0x01, 0x00, 0x00, 0x8B, 0x88, 0x9C, 0x00, 0x00, 0x00, 0xE8, -1, -1, -1, -1, 0x8B, 0x48, 0x30, 0x85, 0xC9};
+float g_in = kNormal;  // what the game has from us
+int g_faults = 0;
+bool g_bad = false;    // not this game version, or it faulted
+
+uintptr_t at(uint32_t rva) { return reinterpret_cast<uintptr_t>(getGameBase()) + rva; }  // not the process's own exe: that is the launcher
+// The launchers' own rewriting (clzero, rdpru, rdpid, monitorx, mwaitx, clwb, extrq, insertq, and loads from gs) meets none of these functions. If
+// something else is in the way, the log says where it starts, how much of the function it is and what stands there.
+template <size_t N> bool same(const char* name, uint32_t rva, const short (&code)[N]) {
+    uint8_t b[N];
+    if (!memRead(reinterpret_cast<const void*>(at(rva)), b, N)) { util::log("gravity: %s at game+0x%X can't be read", name, rva); return false; }
+    size_t first = N, last = 0, bad = 0;
+    for (size_t i = 0; i < N; ++i) if (code[i] >= 0 && code[i] != b[i]) { first = std::min(first, i); last = i; ++bad; }
+    if (!bad) return true;
+    std::string found, want;
+    for (size_t i = first > 4 ? first - 4 : 0; i < std::min(N, first + 20); ++i) {
+        found += util::fmt(" %02X", b[i]);
+        want += code[i] < 0 ? std::string(" ??") : util::fmt(" %02X", code[i]);
+    }
+    util::log("gravity: %s at game+0x%X isn't the known one: %d of %d bytes differ, from +0x%X to +0x%X; from +0x%X there is%s, wanted%s", name, rva, int(bad), int(N), int(first), int(last),
+              int(first > 4 ? first - 4 : 0), found.c_str(), want.c_str());
+    return false;
+}
+bool goes(const char* name, uint32_t rel, uint32_t to) {  // the call, jump or load whose distance is at `rel` leads to `to`
+    int32_t d = 0;
+    const bool ok = memRead(reinterpret_cast<const void*>(at(rel)), &d, 4) && uint32_t(int64_t(rel) + 4 + d) == to;
+    if (!ok) util::log("gravity: %s, read at game+0x%X, leads to game+0x%X, wanted game+0x%X", name, rel, uint32_t(int64_t(rel) + 4 + d), to);
+    return ok;
+}
+bool works() {
+    if (!getGameBase()) return false;
+    static const bool k = [] {  // all are looked at, so the log has everything at once
+        const bool code[] = {same("set", kSetAt, kSetCode), same("reset", kResetAt, kResetCode), same("cars", kCarsAt, kCarsCode), same("car", kCarAt, kCarCode)};
+        for (const bool ok : code) if (!ok) return false;
+        const bool ways[] = {goes("reset's call of set", kResetAt + 0x16, kSetAt), goes("set's jump to cars", kSetAt + 0xC1, kCarsAt), goes("cars' call of car", kCarsAt + 0x74, kCarAt),
+                             goes("the strength", kSetAt + 0x5F, kStrengthAt), goes("the car pool", kCarsAt + 0xF, kPoolAt)};
+        for (const bool ok : ways) if (!ok) return false;
+        return true;
+    }();
+    return k;
+}
+// Every car the game's function will visit has a model. The walk is the game's own: a slot is taken when it has all bits of the mask.
+bool carsReady() {
+    bool ok = true;
+    NC_TRY {
+        const uint8_t* pool = *reinterpret_cast<uint8_t* const volatile*>(at(kPoolAt));
+        if (!pool) return false;
+        const uint8_t* cars = *reinterpret_cast<uint8_t* const*>(pool);
+        const uint32_t size = *reinterpret_cast<const uint32_t*>(pool + 8), cap = *reinterpret_cast<const uint32_t*>(pool + 0xC);
+        const uint32_t* slots = *reinterpret_cast<uint32_t* const*>(pool + 0x28);
+        const uint32_t mask = *reinterpret_cast<const uint32_t*>(pool + 0x30);
+        if (cap > kMaxCars || (cap && size <= kCarGravity)) return false;
+        if (!cars) return true;
+        for (uint32_t i = 0; i < cap; i++)
+            if (!(~slots[i] & mask) && !(*reinterpret_cast<const uint64_t*>(cars + uint64_t(i) * size + 8) & ~uint64_t{0xF})) return false;
+    } NC_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    return ok;
+}
+bool callGame(float strength) {
+    volatile bool ok = false;
+    NC_TRY {
+        if (strength == kNormal) reinterpret_cast<void (*)()>(at(kResetAt))();
+        else {
+            alignas(16) const float down[4] = {0, 0, -strength, 0};
+            reinterpret_cast<void (*)(const float*)>(at(kSetAt))(down);
+            reinterpret_cast<void (*)(float)>(at(kCarsAt))(1.0f);
+        }
+        ok = true;
+    } NC_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    return ok;
+}
+float now() { float g = 0; return memRead(reinterpret_cast<const void*>(at(kStrengthAt)), &g, 4) ? g : 0.f; }
+// The step the row says goes in, when it isn't yet: every frame, and at once when it is turned off.
+void hold() {
+    const float want = kSteps[std::clamp(g_gravity, 0, 3)];
+    if (want == g_in || (g_bad && want != kNormal)) return;
+    if (!works()) {
+        g_bad = true;
+        g_gravity = 0;
+        util::notify("Gravity doesn't work in this game version");
+        return;
+    }
+    if (!carsReady()) return;
+    if (callGame(want)) {
+        g_in = want;
+        g_faults = 0;
+        util::log("gravity: %.1f m/s2", double(now()));
+    } else if (++g_faults >= 3) {
+        util::log("gravity: the game's function faulted 3 times, %.1f is given up", double(want));
+        g_bad = true;
+        g_gravity = 0;
+        g_faults = 0;
+        if (want == kNormal || callGame(kNormal)) g_in = kNormal;
+    }
+}
+void unload() { g_gravity = 0; hold(); }
+}  // namespace pull
 // CLEAR_AREA takes (position, radius, flags) as in RDR2, whose known flag names include PROJECTILES 0x1,
 // BROADCAST 0x80000 and AMBIENT_POPULATION 0x100000. Up to 0.9.0 Kerosene passed 0, and Clear Area did nothing
 // visible in game. 0x0B5C0583 is the value gta6master (MIT) passes, taken from a reference trainer; it carries
@@ -22,7 +154,45 @@ constexpr int kClearAreaFlags = 0x0B5C0583;
 std::vector<Entity> g_frozen;
 std::vector<Ped> g_rioters;
 double g_nextFreeze = 0, g_nextRiot = 0, g_nextKeepClear = 0;
-bool g_noTrains = false;  // Traffic Density None switched the game's random trains and boats off (#52)
+
+// Traffic Density None and after (#52; 0.14.1, Daniel210191's pull request #321). None keeps the game's random trains
+// and boats off and the ambient vehicle range at 0 every frame. Despite its name, the game's per-frame reset doesn't put
+// that range back on 1.0.2.1, and traffic comes from the smaller of the density and the range: leaving None left the
+// roads empty at any density until the game restarted. Leaving None (or Turn Everything Off, Reset or Unload Kerosene)
+// now sets the range back to 1 once, with the trains and boats. A hot reload (Insert) forgets that None was on while the
+// game still holds the 0, so state.ini keeps the game session None was set in (traffic_none_session), cleared again
+// when None ends: a marker from an earlier run of the game is ignored.
+// Insert can unload the trainer while None is active. Only reclaim a restriction
+// set by Kerosene in this same game process, even with Remember Options disabled.
+bool trafficSuppressedBeforeReload() {
+    const auto& session = util::gameSessionId();
+    util::Ini ini;
+    return !session.empty() && ini.load(util::dataDir() + L"state.ini") &&
+           ini.get("traffic_none_session") == session;
+}
+
+void saveTrafficSuppression(bool off) {
+    const auto& session = util::gameSessionId();
+    if (session.empty()) return;
+    const auto path = util::dataDir() + L"state.ini";
+    util::Ini ini;
+    ini.load(path);
+    ini.set("traffic_none_session", off ? session : "");
+    ini.save(path, "# nocat.menu runtime state (used to recover after a hot reload)\n");
+}
+
+void suppressTraffic(bool off) {
+    static bool suppressed = trafficSuppressedBeforeReload();
+    // On 1.0.2.1 the per-frame density reset skips the ambient vehicle cap.
+    // Leaving it at zero can prevent new traffic even at a positive density.
+    if (off || suppressed)
+        VEHICLE::SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME(off ? 0.f : 1.f);
+    if (off == suppressed) return;
+    VEHICLE::SET_RANDOM_TRAINS(off ? FALSE : TRUE);
+    VEHICLE::SET_RANDOM_BOATS(off ? FALSE : TRUE);
+    suppressed = off;
+    saveTrafficSuppression(off);
+}
 
 // ---- what is around you ----
 // GTA VI's nearby lists are short (yours holds about 16 entries), so a wide area is found the way Visuals finds it:
@@ -89,8 +259,20 @@ bool yours(const Ped& p, const Vehicle& mine) {
 // game's CLEAR_AREA spared them all too. The population type tells: GTA V's ePopulationType has 7 = mission and
 // 1-5 = the random kinds (permanent, parked, patrol, scenario, ambient). What Kerosene spawned is never one.
 constexpr uint32_t kPopMission = 7;
-bool storyMission(const Entity& e) {
-    return g_spareMission && !game::spawnedByKerosene(e) && ENTITY::GET_ENTITY_POPULATION_TYPE(e) == kPopMission;
+// 0.14.1 (Daniel210191's pull request #292): with Traffic Density None, a car ordered from ScooterBros vanished as you
+// walked up to it: it's neither your current nor your last vehicle, so the sweep took it. A delivery reads population
+// type 8 on 1.0.2.1 (an Elegy, a Cypher and a Neon, checked in game). The sweep spares a vehicle of that type, and so
+// whoever rides in it; Clear Area and Keep Area Clear still take it (you asked for that). Type 8 is a population
+// category, not ownership: another vehicle of that type stays too while it has it.
+constexpr uint32_t kPopDelivery = 8;
+// Left alone by a clear (with yours, above): a story mission's own (Spare Story Missions on), and in the sweep what
+// Kerosene spawned and a delivery. Read the population type only when it can matter.
+bool keepForClear(const Entity& e, bool sweep, bool vehicle) {
+    if (!sweep && !g_spareMission) return false;
+    if (game::spawnedByKerosene(e)) return sweep;
+    if (!g_spareMission && !vehicle) return false;
+    const uint32_t pop = ENTITY::GET_ENTITY_POPULATION_TYPE(e);
+    return (g_spareMission && pop == kPopMission) || (sweep && vehicle && pop == kPopDelivery);
 }
 
 // For the log: how many of each population type, and how many say "mission entity" (one line per Clear Area).
@@ -112,7 +294,7 @@ std::string census(const std::vector<Entity>& all) {
 
 // ---- Clear Area ----
 // Kept: you and yours (above), your current and last vehicle and, with Spare Story Missions on, a story mission's
-// own peds and vehicles (storyMission). What you spawned with Kerosene goes too. A vehicle carrying a kept ped is
+// own peds and vehicles (keepForClear). What you spawned with Kerosene goes too. A vehicle carrying a kept ped is
 // kept with it.
 struct Cleared {
     int peds = 0, vehs = 0, kept = 0;
@@ -143,11 +325,11 @@ Cleared clearArea(float r, int what, int hops, bool log = false, bool sweep = fa
         GRAPHICS::REMOVE_DECALS_IN_RANGE(c, r);
     }
 
-    auto keptPed = [&](const Ped& p) { return yours(p, mine) || storyMission(p) || (sweep && game::spawnedByKerosene(p)); };
+    auto keptPed = [&](const Ped& p) { return yours(p, mine) || keepForClear(p, sweep, false); };
     std::vector<Vehicle> keptVehs;
     for (Vehicle v : a.vehs) {
         if (!game::exists(v)) continue;
-        bool keep = v == mine || v == last || storyMission(v) || (sweep && (game::spawnedByKerosene(v) || !vehs));
+        bool keep = v == mine || v == last || (sweep && !vehs) || keepForClear(v, sweep, true);
         for (int seat = -1; seat < 3 && !keep; ++seat) {
             const Ped occ = VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, seat);
             keep = occ.valid() && game::exists(occ) && keptPed(occ);
@@ -208,7 +390,7 @@ constexpr uint32_t kFogMap = 0x36548962u;
 constexpr float kFowStep = 25.f;
 // The map's extent: the 1,414 places in locations.txt span x -9832..3147, y -8000..8929; with a margin.
 constexpr float kMapX0 = -10500.f, kMapX1 = 3800.f, kMapY0 = -8700.f, kMapY1 = 9600.f;
-constexpr double kFrameBudget = 0.004, kConfirmWithin = 4.0;
+constexpr double kFrameBudget = 0.03, kConfirmWithin = 15.0;
 bool g_revealing = false;
 double g_revealAsked = -100;
 
@@ -218,7 +400,7 @@ void revealMap() {
     const double t = util::now();
     if (t - g_revealAsked > kConfirmWithin) {
         g_revealAsked = t;
-        return util::notify("Press Reveal Map again to clear the fog from the whole map. It can't be undone");
+        return util::notify("Not done yet: press Reveal Map once more. The whole map opens up and it can't be undone");
     }
     g_revealAsked = -100;
     g_revealing = true;
@@ -249,6 +431,13 @@ float g_speed = 1.0f;
 int g_speedPreset = 0;
 const float kSpeeds[] = {1.0f, 0.5f, 0.25f, 0.1f};
 const char* const kSpeedNames[] = {"1.0x (normal)", "0.5x", "0.25x", "0.1x"};
+// Freeze Time In Menu (0.14.1, Holacarlely's pull request #336): the game speed held while the menu is open. Off leaves Game Speed alone, 0.01x is the slowest
+// the game allows (SET_TIME_SCALE bottoms out there), the rest are the slow motion presets. Remembered between
+// sessions (Remember Options).
+int g_menuSpeed = 0;
+const float kMenuSpeeds[] = {1.0f, 0.01f, 0.1f, 0.25f, 0.5f, 1.0f};
+const char* const kMenuSpeedNames[] = {"Off", "0.01x", "0.1x", "0.25x", "0.5x", "1.0x (normal)"};
+bool g_slowed = false;  // SET_TIME_SCALE is being held away from 1.0 (slow motion or the menu freeze)
 int g_hour = 12, g_minute = 0;
 bool g_clockFrozen = false;
 // Weather: weather.cpp (0.9.2).
@@ -263,6 +452,7 @@ void unfreezeAll() {
 }
 
 void stopRiot() {
+    nocat::feud::end(nocat::feud::kRiot);
     for (Ped& p : g_rioters)
         if (game::exists(p)) {
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, FALSE);
@@ -275,15 +465,27 @@ template <typename T>
 std::vector<std::string> names(const T& arr) { return std::vector<std::string>(std::begin(arr), std::end(arr)); }
 }  // namespace
 
+int nocatCrowd() { return std::max(0, g_peds - 4); }  // ported_people_crowd.inl
+bool nocatTraffic() { return g_traffic >= 4; }
+bool nocatClockFrozen() { return g_clockFrozen; }
+bool pedsFlee() { return g_flee; }  // Peds Flee From You
+bool clockFrozen() { return g_clockFrozen; }
+// For whoever lets go of the clock (or of the police): it runs again, unless Freeze Clock, a City Look or a mode's night still holds it.
+void clockBack() { CLOCK::PAUSE_CLOCK(g_clockFrozen || nocat::ported_scene::clockHeld() || nocat::ported_modes::clockHeld() || nocat::ported_zworld::clockHeld() ? TRUE : FALSE, FALSE); }
+void copsBack() { PED::SET_CREATE_RANDOM_COPS(g_noCops ? FALSE : TRUE); }  // No Random Police
+float pace() { return ui::isOpen() && g_menuSpeed > 0 ? 0.f : g_speed; }   // Game Speed; 0: Freeze Time In Menu has the time now
+
 void reset() {
     unfreezeAll();
     stopRiot();
     g_freeze = g_riot = g_flee = g_keepClear = false;
     g_traffic = g_peds = 4;  // the density natives are per frame: not calling them hands density back to the game
-    if (g_noTrains) { VEHICLE::SET_RANDOM_TRAINS(TRUE); VEHICLE::SET_RANDOM_BOATS(TRUE); g_noTrains = false; }  // Unload too
+    suppressTraffic(false);  // Turn Everything Off, Reset and Unload
     if (g_noCops) { g_noCops = false; PED::SET_CREATE_RANDOM_COPS(TRUE); }
-    if (g_gravity != 0) { g_gravity = 0; MISC::SET_GRAVITY_LEVEL(0); }
-    if (std::fabs(g_speed - 1.f) > 0.001f) { g_speed = 1.f; MISC::SET_TIME_SCALE(1.0f); }
+    g_gravity = 0;
+    pull::hold();
+    if (g_clockFrozen) { g_clockFrozen = false; clockBack(); }
+    if (g_slowed || std::fabs(g_speed - 1.f) > 0.001f) { g_speed = 1.f; MISC::SET_TIME_SCALE(1.0f); g_slowed = false; }
     weather::reset();
     restricted::off();
 }
@@ -316,9 +518,8 @@ int buildWorld(int timeM) {
               "How many new cars the game makes. Cars already there stay (use Clear Area). None also removes traffic "
               "within 100 m every second, never your own.")
         .exp()
-        .list("Pedestrian Density", &g_peds, names(kDensityNames),
-              "How many new people the game makes. People already there stay (use Clear Area). None also removes "
-              "people within 100 m every second, never your own.")
+        .list("Pedestrian Density", &g_peds, names(kCrowdNames),
+              "How many people are on the street. Busy and Packed bring in extra people and a few cars once the menu is closed.")
         .exp()
         .toggle("Peds Flee From You", &g_flee, "Every ambient ped runs from you (held every frame).")
         .exp()
@@ -340,9 +541,8 @@ int buildWorld(int timeM) {
         .noSave()
         .toggle("Riot Includes You", &g_riotPlayer, "Rioters may target you too.")
         .link("Traffic & Peds", popM, "How many cars and people the game creates, peds fleeing from you, no random police.")
-        .list("Gravity", &g_gravity, names(kGravity), "World gravity level. Turn Everything Off sets it back to Normal.",
-              [] { MISC::SET_GRAVITY_LEVEL(g_gravity); })
-        .exp()
+        .list("Gravity", &g_gravity, names(kGravity), "How fast people, cars and things fall.",
+              [] { pull::g_bad = false; pull::hold(); })
         .action("Reveal Map",
                 "Clears the fog from the whole pause map. Press twice: it's saved with your game and can't be "
                 "undone.",
@@ -368,13 +568,26 @@ void labArea(float r, uint32_t flags) {
               int(a.vehs.size()));
 }
 
+// ViceHook's unload handler: a reload or unload while the menu is open must not leave the game frozen.
+void unloadNow() {
+    MISC::SET_TIME_SCALE(1.0f);
+    g_slowed = false;
+    if (g_clockFrozen) { g_clockFrozen = false; clockBack(); }  // its row starts Off in the next copy
+}
+
 int buildTime() {
     int id = ui::create("Time & Weather", "time_weather");
+    static const bool s_unloadHandler = util::onPluginUnload(&unloadNow);
+    (void)s_unloadHandler;
     ui::get(id)
         .list("Slow Motion Preset", &g_speedPreset, names(kSpeedNames), "Game speed presets.", [] { g_speed = kSpeeds[g_speedPreset]; })
         .noSave()  // the game speed and the clock always start as the game has them (Remember Options)
-        .real("Game Speed", &g_speed, 0.1f, 1.0f, 0.05f, "%.2fx", "Fine control of game speed (MISC::SET_TIME_SCALE, held every frame).")
+        .real("Game Speed", &g_speed, 0.1f, 2.0f, 0.05f, "%.2fx", "Slower or faster than normal. 2x needs about 40 fps, at 30 fps 1.5x is the most. Above 1x the game's own slow motion doesn't work.")
         .noSave()
+        .list("Freeze Time In Menu", &g_menuSpeed, names(kMenuSpeedNames),
+              "Game speed while the menu is open: Off leaves Game Speed alone, 0.01x is the slowest the game allows. "
+              "Your Game Speed comes back when the menu closes.")
+        .markNew("0.14.1")
         .integer("Time of Day", &g_hour, 0, 23, 1, "%02d:00", "Scrub the clock: the game follows as you scroll.",
                  [] { CLOCK::SET_CLOCK_TIME(g_hour, g_minute, 0, FALSE); })
         .noSave()
@@ -384,7 +597,7 @@ int buildTime() {
         .action("Noon 12:00", "", [] { g_hour = 12; g_minute = 0; CLOCK::SET_CLOCK_TIME(12, 0, 0, FALSE); })
         .action("Sunset 19:00", "", [] { g_hour = 19; g_minute = 0; CLOCK::SET_CLOCK_TIME(19, 0, 0, FALSE); })
         .action("Midnight 00:00", "", [] { g_hour = 0; g_minute = 0; CLOCK::SET_CLOCK_TIME(0, 0, 0, FALSE); })
-        .toggle("Freeze Clock", &g_clockFrozen, "Stops time from passing.", [] { CLOCK::PAUSE_CLOCK(g_clockFrozen ? TRUE : FALSE, FALSE); })
+        .toggle("Freeze Clock", &g_clockFrozen, "Stops time from passing.", [] { clockBack(); })
         .noSave();
     weather::addItems(id);
     weatherfix::addItems(id);  // 0.13.0: the game's own weather, unstuck on 1.0.2.1
@@ -416,22 +629,50 @@ int buildMission() {
 }
 
 void tick(double now) {
+    static const bool s_back = util::onPluginUnload(&pull::unload);
+    (void)s_back;
     Ped me = game::me();
     if (!me.valid()) return;
-    // Every frame. SET_TIME_SCALE is held while slowed (as ViceMenu does) and set back to 1.0 once.
-    static bool s_slowed = false;
-    if (std::fabs(g_speed - 1.f) > 0.001f) { MISC::SET_TIME_SCALE(g_speed); s_slowed = true; }
-    else if (s_slowed) { MISC::SET_TIME_SCALE(1.0f); s_slowed = false; }
+    pull::hold();
+    // Every frame. SET_TIME_SCALE is held while slowed (as ViceMenu does) and set back to 1.0 once. While the menu is
+    // open, Freeze Time In Menu takes over the game speed.
+    const float scale = ui::isOpen() && g_menuSpeed > 0 ? kMenuSpeeds[g_menuSpeed] : g_speed;
+    if (!nocat::ported_extra::fastClock(scale > 1.001f)) g_speed = 1.f;  // not in this game version
+    if (std::fabs(scale - 1.f) > 0.001f) { MISC::SET_TIME_SCALE(scale); g_slowed = true; }
+    else if (g_slowed) { MISC::SET_TIME_SCALE(1.0f); g_slowed = false; }
 
-    if (g_traffic != 4) {
+    const bool zombies = nocat::ported_zworld::on(), noCars = nocat::ported_zworld::empties(0, g_traffic), nobody = nocat::ported_zworld::empties(1, g_peds);
+    if (noCars) {
+        VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
+        VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
+    }
+    if (nobody) {
+        PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
+        PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
+        PED::_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
+    }
+    if (g_traffic != 4 && !noCars) {
         VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(kDensity[g_traffic]);
         VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(kDensity[g_traffic]);
         VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(kDensity[g_traffic]);
     }
-    if (g_peds != 4) {
+    if (g_peds < 4 && !nobody) {
         PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(kDensity[g_peds]);
         PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(kDensity[g_peds]);
         PED::_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME(kDensity[g_peds]);  // as gta6master holds it too
+    }
+    if (nocat::ported_zworld::settling()) {  // your own rows, where you use them, have spoken above
+        if (g_traffic == 4) {
+            VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(1.f);
+            VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(1.f);
+            VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(1.f);
+            VEHICLE::SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME(1.f);
+        }
+        if (g_peds == 4) {
+            PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(1.f);
+            PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(1.f);
+            PED::_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME(1.f);
+        }
     }
     if (g_flee) PLAYER::SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME(me);
     static double s_nextCops = 0;  // a switch, not a per-frame native: held every 0.75 s in case a script turns it back
@@ -447,15 +688,9 @@ void tick(double now) {
     // the range ambient cars are made in, and every second removes the traffic or people that still appeared within 100 m
     // (never you, your cars, bodyguards, story-mission characters or anything Kerosene spawned). One sweep for both, and
     // none while Keep Area Clear does the same.
-    const bool noTraffic = g_traffic == 0;
-    if (noTraffic != g_noTrains) {
-        VEHICLE::SET_RANDOM_TRAINS(noTraffic ? FALSE : TRUE);
-        VEHICLE::SET_RANDOM_BOATS(noTraffic ? FALSE : TRUE);
-        g_noTrains = noTraffic;
-    }
-    if (noTraffic) VEHICLE::SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME(0.f);
+    suppressTraffic(g_traffic == 0 || noCars);
     static double s_nextSweep = 0;
-    if ((g_traffic == 0 || g_peds == 0) && !g_keepClear && now >= s_nextSweep) {
+    if ((g_traffic == 0 || g_peds == 0) && !zombies && !g_keepClear && now >= s_nextSweep) {
         s_nextSweep = now + 1.0;
         clearArea(100.f, g_traffic == 0 && g_peds == 0 ? 0 : g_traffic == 0 ? 2 : 1, 2, false, true);
     }
@@ -485,9 +720,9 @@ void tick(double now) {
         }
         g_frozen.erase(std::remove_if(g_frozen.begin(), g_frozen.end(), [](const Entity& e) { return !game::exists(e); }), g_frozen.end());
     }
-    // Riot: every 2 s, arm new peds and point each idle one at a random neighbour.
+    // Riot: every 2 s, arm new peds, and whoever has nobody to fight goes for the nearest of another side.
     if (g_riot && now >= g_nextRiot) {
-        g_nextRiot = now + 2.0;
+        g_nextRiot = now + 1.0;
         std::vector<Ped> crowd;
         const Vehicle mine = game::vehicle();
         for (const Ped& p : gather(60.f, 32, 6).peds)
@@ -498,15 +733,12 @@ void tick(double now) {
             bool known = false;
             for (const Ped& r : g_rioters) known = known || r == p;
             if (!known) {
-                game::giveWeaponSet(p, int(i % 3));
                 PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
+                nocat::feud::join(p, nocat::feud::kRiot, -1, true);  // four sides, each against all others
                 g_rioters.push_back(p);
             }
-            Ped target;
-            if (g_riotPlayer && rand() % 4 == 0) target = me;
-            else if (crowd.size() > 1) target = crowd[(i + 1 + size_t(rand()) % (crowd.size() - 1)) % crowd.size()];
-            if (target.valid() && target != p && !PED::IS_PED_IN_COMBAT(p, target)) TASK::TASK_COMBAT_PED(p, target, 0, 0, 0, 0);
         }
+        nocat::feud::round(nocat::feud::kRiot, now, g_riotPlayer ? nocat::feud::kSometimesYou : nocat::feud::kLeaveYou);
         g_rioters.erase(std::remove_if(g_rioters.begin(), g_rioters.end(), [](const Ped& e) { return !game::exists(e); }), g_rioters.end());
     }
 }
@@ -516,3 +748,9 @@ void tick(double now) {
 namespace world {  // nocat.menu: Unlock Everything asks before, so once is enough
 void nocatReveal() { g_revealAsked = util::now(); revealMap(); }
 }  // namespace world
+
+
+
+namespace world { bool nocatKeepsClear() { return g_keepClear; } }  // ported_zworld.cpp: Keep Area Clear stays clear
+
+namespace world { int nocatGravity() { return g_gravity; } }  // powershare.cpp

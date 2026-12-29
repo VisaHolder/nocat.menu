@@ -9,6 +9,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+namespace nocat::ported_zworld { bool on(); }  // Zombie World: no collecting meanwhile
 namespace nocat::collect {
 namespace {
 #include "collect_data.inc"
@@ -42,6 +43,7 @@ int g_page = -1, g_group = 0;
 bool ok() { static const bool s = game::nativeOk(kCategory) && game::nativeOk(kFound) && game::nativeOk(kAddFound); return s; }
 int found(const Spot& s) { return s.key && ok() && vh::invoke<uint32_t>(kCategory, s.key) ? vh::invoke<int>(kFound, s.key) : -1; }  // -1: the game doesn't say
 void go(int i) {
+    if (nocat::ported_zworld::on()) { util::notify("Collectibles wait until you end Zombie World"); return; }
     const Spot& s = kSpots[i];
     g_been[i] = true;
     teleport::Request r;
@@ -94,6 +96,7 @@ int keyed(int g) { return int(keys(g).size()); }
 int marked(int g) { int n = 0; for (uint32_t h : keys(g)) n += vh::invoke<int>(kFound, h) > 0; return n; }
 // Job: counted as found by the game, as if you had picked them up. How many are new.
 int mark(int g) {
+    if (nocat::ported_zworld::on()) { util::notify("Collectibles wait until you end Zombie World"); return 0; }
     int n = 0, i = 0;
     for (uint32_t h : keys(g)) {
         if (vh::invoke<int>(kFound, h) > 0) continue;
@@ -107,8 +110,8 @@ int mark(int g) {
 int buildMenu() {
     static int s_id = -1;  // linked from two pages
     if (s_id >= 0) return s_id;
-    const int id = s_id = ui::create("Collectables");
-    g_page = ui::create("Collectable Spots");
+    const int id = s_id = ui::create("Collectibles");
+    g_page = ui::create("Collectible Spots");
     ui::get(g_page).rebuild = [](ui::Menu& m) {
         m.title = kGroups[g_group].name;
         m.action("Take Me to the Next One", "The nearest you haven't been to with this menu, and haven't found if the game says so.", [] { next(g_group); });

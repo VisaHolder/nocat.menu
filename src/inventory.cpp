@@ -48,12 +48,39 @@ bool rootOf(int inv, uint64_t root[2]) {
     return true;
 }
 // The character node of the ped you are: the one whose slot wardrobe::load reports (Jason and Lucia each have one).
+//
+// 0.14.2 (#345): wardrobe::load reads every piece in both characters' wardrobes (thousands of records, more with every
+// piece unlocked) only to say which character node is yours, and every weapon-part read asked again: a loadout's parts
+// ran 2 s without a WAIT. The node found is kept for this inventory and persistent character, and checked with one read
+// before it's used (still a character node, in the same slot); anything else, a load or a switch, finds it again.
+namespace {
+struct NodeCache {
+    int inv = 0;
+    int who = -1;  // the lead whose node it is (game::leadOf)
+    uint32_t slot = 0;
+    uint64_t g[2] = {};
+    bool ok = false;
+};
+NodeCache g_node;
+}  // namespace
 bool characterNode(const Ped& p, int inv, uint64_t out[2]) {
+    // 0.15.0 (#413): kept per lead. It was kept by a native that answers 0 for either lead in most of the game, so a
+    // switch from Jason to Lucia in one inventory kept Jason's node.
+    const int who = game::leadOf(p);
+    if (who >= 0 && g_node.ok && g_node.inv == inv && g_node.who == who) {
+        PartRec r;
+        if (recOf(inv, g_node.g, &r) && r.item() == kCharacterItem && r.slot() == g_node.slot) {
+            out[0] = g_node.g[0], out[1] = g_node.g[1];
+            return true;
+        }
+        g_node.ok = false;
+    }
     uint64_t root[2];
     if (!rootOf(inv, root)) return false;
     wardrobe::Contents c;
     std::string why;
-    const uint32_t want = wardrobe::load(p, &c, &why) ? c.characterSlot : 0;
+    const bool known = wardrobe::load(p, &c, &why);
+    const uint32_t want = known ? c.characterSlot : 0;
     PartRec r;
     if (!recOf(inv, root, &r)) return false;
     bool any = false;
@@ -61,7 +88,10 @@ bool characterNode(const Ped& p, int inv, uint64_t out[2]) {
         PartRec k;
         if (!childOf(inv, root, i, &k) || k.item() != kCharacterItem) continue;
         if (!any || k.slot() == want) { memcpy(out, k.b, 16); any = true; }
-        if (k.slot() == want) return true;
+        if (known && k.slot() == want) {
+            if (who >= 0) g_node = NodeCache{inv, who, k.slot(), {out[0], out[1]}, true};
+            return true;
+        }
     }
     return any;
 }

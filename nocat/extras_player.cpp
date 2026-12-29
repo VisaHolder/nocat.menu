@@ -12,6 +12,9 @@ void tick(double now);
 void off();
 bool check(const char* label, std::string* what);
 void testRise(bool on);  // test builds: as if Space were held (Jetpack)
+void testUp(bool on);  // test builds: as if X were held (Ragdoll Now)
+void testPush(float x, float y);  // test builds: as if the left stick were held (Ragdoll Steering)
+void ragdollRows(bool** steer, int** push);  // ported_feel's test
 void testShot();         // test builds: as if you had just shot, at the crosshair
 
 namespace {
@@ -67,23 +70,58 @@ void unshield(const Ped& p, int who) {
 }
 
 // ---- Ragdoll Now ----
-// No SET_PED_TO_RAGDOLL in this SDK. The knockout task drops a ped at once and takes its health to 10, so you can't be hurt
-// meanwhile and your health is put back (the Sandbox's Ragdoll Gun does the same to others).
-struct Down { bool on = false, up = false; Ped ped; int health = 0; double until = 0; } g_down;
-void getUp(bool now) {
+// SET_PED_TO_RAGDOLL is gone from this game; _REQUEST_RAGDOLL_FOR_PED took its place (its number, its block and the "relax" kind are from
+// VISE's notes, MIT). You go limp at once, lose no health, and the game gets you up with its own animation when the least time is over.
+// It's asked for in short ones, again and again until X or Space (or Ragdoll Time is over).
+// The knockout task used before (0.6 to 0.9) left you lying there for good.
+int g_lieFor = 6;  // seconds
+bool goLimp(const Ped& p) {
+    alignas(16) uint32_t ask[32] = {0x4349E22Bu, 700, 900};  // relax, at least and at most ms
+    return (vh::invoke<BOOL>(0x54B629567F80CD9Aull, p, ask) & 0xFF) != 0;
+}
+bool g_testUp = false;
+struct Down { bool on = false, rise = false; Ped ped; int health = 0; double from = 0, again = 0, limp = 0; bool held = true; double riseAt = 0, nudge = 0; } g_down;
+// The sure way up, and Ragdoll Steering: RagdollControl by FunniMonki, f7c8491 (MIT, licenses/ported/feel.txt).
+void standNow(const Ped& p) {
+    PED::SET_PED_CAN_RAGDOLL(p, FALSE);  // ends the ragdoll that runs
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(p, FALSE, FALSE);
+    if (!player::state().noRagdoll) PED::SET_PED_CAN_RAGDOLL(p, TRUE);
+}
+struct Stand { Ped ped; double until = 0, next = 0; } g_stand;  // Get Up: asked again for a moment while you still lie there
+void standTick(double now) {
+    if (g_stand.until <= 0) return;
+    if (now >= g_stand.until || !alive(g_stand.ped)) { g_stand = Stand{}; return; }
+    if (now < g_stand.next) return;
+    g_stand.next = now + 0.35;
+    if (PED::IS_PED_RAGDOLL(g_stand.ped)) standNow(g_stand.ped);
+}
+void getUp() {
     if (!g_down.on) return;
-    if (alive(g_down.ped)) {
-        if (!g_down.up) TASK::CLEAR_PED_TASKS(g_down.ped, FALSE, FALSE);
-        if (ENTITY::GET_ENTITY_HEALTH(g_down.ped) < g_down.health) ENTITY::SET_ENTITY_HEALTH(g_down.ped, g_down.health, Entity{}, FALSE, FALSE);
-    }
-    g_down.up = true;
-    if (now) { unshield(g_down.ped, kRagdoll); g_down = Down{}; }
+    if (alive(g_down.ped) && ENTITY::GET_ENTITY_HEALTH(g_down.ped) < g_down.health) ENTITY::SET_ENTITY_HEALTH(g_down.ped, g_down.health, Entity{}, FALSE, FALSE);
+    unshield(g_down.ped, kRagdoll);
+    g_down = Down{};
+}
+bool upButton() {  // X on a DualSense, A on an Xbox pad, Space
+    if (ui::isOpen() || ui::textInputActive()) return false;
+    util::Pad pad{};
+    return g_testUp || ui::keyDown(VK_SPACE) || (util::padState(&pad) && (pad.buttons & 0x1000));
 }
 void downTick(double now) {
     if (!g_down.on) return;
+    const bool press = upButton(), fresh = press && !g_down.held;  // the press that chose the row doesn't count
+    g_down.held = press || ui::isOpen();
+    if (PED::IS_PED_RAGDOLL(g_down.ped)) g_down.limp = now;
+    const bool sooner = fresh && g_down.rise;  // pressed again: up at once
+    if (!g_down.rise && (fresh || now >= g_down.from + g_lieFor)) g_down.rise = true, g_down.riseAt = now;
+    if (!g_down.rise && now >= g_down.again) goLimp(g_down.ped), g_down.again = now + 0.4;
     if (ENTITY::GET_ENTITY_HEALTH(g_down.ped) < g_down.health) ENTITY::SET_ENTITY_HEALTH(g_down.ped, g_down.health, Entity{}, FALSE, FALSE);
-    if (!g_down.up && now >= g_down.until) getUp(false);
-    if (now >= g_down.until + 1.5) getUp(true);
+    // The game gets you up by itself. Still limp long after: the sure way, not in the middle of a fall unless that never ends.
+    if (g_down.rise && g_down.limp >= now && now >= g_down.nudge &&
+        (sooner || now > g_down.riseAt + 8.0 || (now > g_down.riseAt + 2.5 && std::fabs(velocity(g_down.ped).z) < 1.5f))) {
+        g_down.nudge = now + 0.35;
+        standNow(g_down.ped);
+    }
+    if (g_down.rise && now >= g_down.limp + 1.5) getUp();
     else shield(g_down.ped, kRagdoll);
 }
 
@@ -315,11 +353,45 @@ void ragdollNow() {
     g_down.on = true;
     g_down.ped = p;
     g_down.health = ENTITY::GET_ENTITY_HEALTH(p);
-    g_down.until = util::now() + 2.5;
+    g_down.from = util::now();
+    g_down.again = g_down.from + 0.4;
+    g_down.limp = g_down.from;
     shield(p, kRagdoll);
     PED::SET_PED_CAN_RAGDOLL(p, TRUE);
-    TASK::TASK_KNOCKED_OUT(p, 0, FALSE);
-    util::notify("Down you go");
+    if (!goLimp(p)) { getUp(); return util::notify("Can't fall over right now"); }
+    util::notify("%s to get up", ui::usingPad() ? ui::padButtonName(0x1000).c_str() : "Space");
+}
+
+void getUpNow() {  // from any fall
+    const Ped p = game::me();
+    if (!alive(p)) return;
+    if (!PED::IS_PED_ON_FOOT(p) && !PED::IS_PED_RAGDOLL(p)) return util::notify("You're not on the ground");
+    if (F.on || noclip::active() || freecam::active() || teleport::busy()) return util::notify("Can't get up right now");
+    const double now = util::now();
+    if (g_down.on) g_down.rise = true, g_down.riseAt = now, g_down.nudge = now + 0.35;
+    standNow(p);
+    g_stand.ped = p;
+    g_stand.until = now + 1.5;
+    g_stand.next = now + 0.35;
+}
+bool g_ragSteer = false;
+int g_ragPush = 10;
+float g_testX = 0, g_testY = 0;
+void steerTick(const Ped& me, float dt) {
+    if (!g_ragSteer || ui::isOpen() || !PED::IS_PED_RAGDOLL(me)) return;
+    float x = g_testX, y = g_testY;
+    if (!ui::textInputActive()) {
+        x += (ui::keyDown('D') ? 1.f : 0.f) - (ui::keyDown('A') ? 1.f : 0.f);
+        y += (ui::keyDown('W') ? 1.f : 0.f) - (ui::keyDown('S') ? 1.f : 0.f);
+    }
+    util::Pad pad{};
+    if (util::padState(&pad)) x += float(pad.lx) / 32767.f, y += float(pad.ly) / 32767.f;
+    x = std::clamp(x, -1.f, 1.f);
+    y = std::clamp(y, -1.f, 1.f);
+    if (len2(x, y) < 0.2f) return;
+    const float yaw = CAM::GET_GAMEPLAY_CAM_ROT(2).z * (game::rotIsDegrees() ? 0.01745329252f : 1.f), k = float(g_ragPush) * dt;
+    const float fx = -std::sin(yaw) * y + std::cos(yaw) * x, fy = std::cos(yaw) * y + std::sin(yaw) * x;
+    ENTITY::APPLY_FORCE_TO_ENTITY(me, 1, vec(fx * k, fy * k, 0.f), vec(0.f, 0.f, 0.f), 0, FALSE, TRUE, TRUE, FALSE, TRUE);
 }
 
 // ---- the guns ----
@@ -507,7 +579,7 @@ std::string place(const Ped& p) {
 int buildPlayerMenu() {
     const int id = ui::create("Player Extras");
     ui::get(id)
-        .toggle("Jetpack", &g_jet, "Hold Space (X or Square on a pad) to rise, WASD or the left stick to fly the way the camera faces. Let go "
+        .toggle("Jetpack", &g_jet, "Hold Space, or {X} on a pad, to rise, WASD or the left stick to fly the way the camera faces. Let go "
                 "and you fall; the landing is soft.", [] { jetChanged(); })
         .noSave()
         .real("Jetpack Speed", &g_jetSpeed, 4.f, 25.f, 1.f, "%.0f m/s", "How fast it flies. It rises at about two thirds of this.")
@@ -519,8 +591,13 @@ int buildPlayerMenu() {
         .toggle("Ghost Look", &g_ghost, "You're see-through. Everyone can still see and hurt you.")
         .noSave()
         .integer("See-Through Amount", &g_seeThrough, 10, 100, 10, "%d%%", "How see-through Ghost Look makes you. 100 is gone completely.")
-        .action("Ragdoll Now", "Fall over where you stand. You can't be hurt until you're back up.", [] { ragdollNow(); })
-        .exp();
+        .action("Ragdoll Now", "Go limp where you stand. You can't be hurt until you're up again.", [] { ragdollNow(); })
+        .exp()
+        .action("Get Up", "Gets you back on your feet right away, from any fall.", [] { getUpNow(); })
+        .integer("Ragdoll Time", &g_lieFor, 2, 60, 2, "%d s", "How long Ragdoll Now keeps you down if you don't get up yourself.")
+        .toggle("Ragdoll Steering", &g_ragSteer, "While you're falling or lying limp, the left stick pushes you around.")
+        .noSave()
+        .integer("Steering Strength", &g_ragPush, 1, 30, 1, "%d", "How hard Ragdoll Steering pushes you.");
     return id;
 }
 
@@ -546,25 +623,28 @@ void tick(double now) {
     const bool look = g_drunk || g_soaked || g_ghost || g_look.drunk || g_look.wet || g_look.alpha != 255;
     const bool fly = g_jet || F.on;
     if (!g_patients.empty()) patientsTick(now);
-    if (!look && !fly && !g_down.on && gun() == kNone) return;  // everything off: not one native
+    if (!look && !fly && !g_down.on && !g_ragSteer && g_stand.until <= 0 && gun() == kNone) return;  // everything off: not one native
     const Ped me = game::me();
     if (!me.valid()) return;
     if (g_look.ped != me) { lookUndo(); g_look.ped = me; }  // you're someone else now: the one left behind is as before
     if (F.on && F.ped != me) flightEnd();
-    if (g_down.on && g_down.ped != me) getUp(true);
-    if (!alive(me)) { flightEnd(); getUp(true); return; }
+    if (g_down.on && g_down.ped != me) getUp();
+    if (!alive(me)) { flightEnd(); getUp(); return; }
+    if (g_stand.until > 0 && g_stand.ped != me) g_stand = Stand{};
     downTick(now);
+    standTick(now);
+    steerTick(me, dt);
     if (look) lookTick(me, now);
     if (fly) flightTick(me, now, dt);
     gunTick(me, now);
 }
 
 void off() {
-    g_jet = g_soaked = g_ghost = g_testRise = false;
+    g_jet = g_soaked = g_ghost = g_testRise = g_ragSteer = false;
     g_tp = g_nuke = g_delete = g_heal = false;
     g_drunk = 0;
     setDown();
-    getUp(true);
+    getUp();
     lookUndo();
     g_patients.clear();
     g_haveLast = false;
@@ -601,6 +681,9 @@ bool check(const char* label, std::string* what) {
 }
 
 void testRise(bool on) { g_testRise = on; }
+void testUp(bool on) { g_testUp = on; }
+void testPush(float x, float y) { g_testX = x; g_testY = y; }
+void ragdollRows(bool** steer, int** push) { *steer = &g_ragSteer; *push = &g_ragPush; }
 void testShot() {
     const Ped me = game::me();
     if (alive(me) && gun() != kNone) fire(me, util::now());

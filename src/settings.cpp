@@ -2,6 +2,51 @@
 //
 // Translations (0.10.0): Settings > Language, by xuanwoa (github.com/xuanwoa, pull request #15).
 #include "kerosene.h"
+namespace nocat::powershare { void off(); }
+namespace nocat::ported_play { void off(); }
+namespace nocat::ported_drive { void off(); }
+namespace nocat::ported_modes { void off(); }
+namespace nocat::ported_world { void off(); }
+namespace nocat::ported_pins { void off(); }
+namespace nocat::ported_trains { void off(); }
+namespace nocat::ported_engines { void off(); }
+namespace nocat::ported_fight { void off(); }
+namespace nocat::ported_extra { void off(); }
+namespace nocat::ported_photo { void off(); }
+namespace nocat::ported_power { void off(); }
+namespace nocat::ported_stance { void off(); }
+namespace nocat::ported_radio { void off(); }
+namespace nocat::ported_scene { void off(); }
+namespace nocat::ported_snow { void off(); }
+namespace nocat::ported_chaos { void off(); }
+namespace nocat::ported_looks { void off(); }
+namespace nocat::ported_wear { void off(); }
+namespace nocat::ported_tune { void off(); }
+namespace nocat::ported_stunts { void off(); }
+namespace nocat::ported_rescue { void off(); }
+namespace nocat::ported_people { void off(); }
+namespace nocat::ported_route { void off(); }
+namespace nocat::ported_screen { void off(); }
+namespace nocat::ported_feel { void off(); }
+namespace nocat::ported_storm { void off(); }
+namespace nocat::ported_ball { void off(); }
+namespace nocat::ported_flight { void off(); }
+namespace nocat::ported_stunts2 { void off(); }
+namespace nocat::ported_funbits { void off(); }
+namespace nocat::ported_padhud { void off(); }
+namespace nocat::ported_views { void off(); }
+namespace nocat::ported_corefix { void off(); }
+namespace nocat::ported_better { void off(); }
+namespace nocat::ported_zworld { void off(); }
+namespace nocat::ported_darkcity { void off(); }
+namespace nocat::ported_zattack { void off(); }
+namespace nocat::ported_zplace { void off(); }
+namespace nocat::ported_heatfix { void off(); }
+namespace nocat::ported_allpads { void off(); }
+namespace nocat::ported_picture { void off(); }
+namespace nocat::ported_tidy { void off(); }
+namespace nocat::ported_mults { void off(); }
+namespace nocat::ported_qol { void off(); }
 namespace nocat::ported { void off(); }
 namespace nocat::extrasn2 { void off(); }
 namespace nocat::extrasv { void off(); }
@@ -10,7 +55,9 @@ namespace nocat::extrasm { void off(); }
 namespace nocat::extrasu { void off(); }
 namespace nocat::extrasn { void off(); }
 #include "internal.h"
+namespace nocat { bool g_spinCars = false; }  // My Garage: the cars in the 3D window turn (off: one still picture)
 #include "drivetrain.h"
+#include "surface_grip.h"
 
 extern bool g_unloaded;  // main.cpp
 
@@ -290,11 +337,11 @@ void load() {
     if (int t = ui::themeByFile(ini.get("theme_file")); t >= 0) s.accent = t;  // custom themes are kept by file name
     // The 2026 holiday edition starts in the Christmas theme once; a theme picked after that is kept.
     s.skipTitle = ini.geti("skip_title", 0) != 0;
-    s.menuStyle = std::max(0, std::min(2, ini.geti("menu_style", 0)));
-    s.menuColor = std::max(1, std::min(4, ini.geti("menu_color", 2)));
+    nocat::g_spinCars = ini.geti("spin_cars", 0) != 0;
     s.menuSide = ini.geti("menu_side", 0) == 1 ? 1 : 0;
+    s.menuColor = std::max(1, std::min(4, ini.geti("menu_accent", 1)));
     s.menuSize = std::max(0.5f, std::min(1.f, ini.getf("menu_size", 0.6f)));
-    if (const std::string worn = ui::themeFile(s.accent); s.menuStyle == 0 || worn.empty() && !ini.geti("holiday_2026", 0)) {
+    if (const std::string worn = ui::themeFile(s.accent); worn.empty() && !ini.geti("holiday_2026", 0)) {
         if (int t = ui::themeByFile("nocat.ini"); t >= 0) s.accent = t;
     }
     s.showLogo = ini.geti("show_logo", s.showLogo) != 0;
@@ -308,6 +355,7 @@ void load() {
     s.menuSoundVolume = std::max(0, std::min(100, ini.geti("menu_sound_volume", s.menuSoundVolume)));
     s.warnings = ini.geti("warning_notifications", s.warnings) != 0;  // 0.13.1
     s.pictures = ini.geti("picture_previews", s.pictures) != 0;
+    s.scooterPreview = ini.geti("scooterbros_preview", s.scooterPreview) != 0;  // 0.14.2 (#257)
     s.padWindow = std::clamp(ini.geti("pad_combo_window", s.padWindow), 0, 400);
     s.pricedown = ini.geti("pricedown_headings", s.pricedown) != 0;
     s.textNudge = std::max(-0.3f, std::min(0.3f, ini.getf("text_nudge", s.textNudge)));
@@ -372,11 +420,11 @@ void save() {
     ini.seti("accent", s.accent);
     ini.set("theme_file", ui::themeFile(s.accent));
     ini.seti("holiday_2026", 1);
-    ini.seti("menu_style", s.menuStyle);
-    ini.seti("menu_color", s.menuColor);
-    ini.seti("skip_title", s.skipTitle);
     ini.setf("menu_size", s.menuSize);
     ini.seti("menu_side", s.menuSide);
+    ini.seti("menu_accent", s.menuColor);
+    ini.seti("skip_title", s.skipTitle);
+    ini.seti("spin_cars", nocat::g_spinCars);
     ini.seti("show_logo", s.showLogo);
     ini.seti("snow2", s.snow);
     ini.seti("theme_animations", s.themeAnimations);
@@ -385,6 +433,7 @@ void save() {
     ini.seti("menu_sound_volume", s.menuSoundVolume);
     ini.seti("warning_notifications", s.warnings);
     ini.seti("picture_previews", s.pictures);
+    ini.seti("scooterbros_preview", s.scooterPreview);
     ini.seti("pad_combo_window", s.padWindow);
     ini.seti("pricedown_headings", s.pricedown);
     ini.set("language", s.language.empty() ? "en-US" : s.language);
@@ -459,19 +508,16 @@ static int buildAll() {
 
     // 0.13.0: in the order people reach for them: the theme, where the menu sits and how big, what it shows, then the
     // fine adjustment and the reset.
-    static int styleRow = 0, colorRow = 1;
-    styleRow = s.menuStyle == 2 ? 1 : 0;
+    static int colorRow = 1;
     colorRow = std::max(1, std::min(4, s.menuColor)) - 1;
     ui::get(appearanceM)
-        .list("Menu Color", &colorRow, {"Sunset", "Night", "Ocean", "Dark"}, "The gradient behind the logo and on the row you're on.", [persist] { ui::settings.menuColor = colorRow + 1; persist(); })
+        .list("Menu Color", &colorRow, {"Purple", "Pink", "Blue", "Red"}, "The color of the row you're on and of the switches.", [persist] { ui::settings.menuColor = colorRow + 1; persist(); })
         .noSave()
-        .list("Menu Style", &styleRow, {"Phone", "Classic"}, "Phone: apps on a phone. Classic: a normal menu.",
-              [persist] { ui::setMenuStyle(styleRow + 1); persist(); })
+        .toggle("Spin Garage Cars", &nocat::g_spinCars, "My Garage: your cars turn around in the window. Off: a still picture.", persist)
         .noSave()
         .list("Menu Side", &s.menuSide, {"Left", "Right"}, "Which side of the screen the menu is on.", persist)
         .noSave()
-        .real("Menu Size", &s.menuSize, 0.5f, 1.0f, 0.05f, "%.2f", "How big the whole menu is. 1.00 is the biggest.",
-              [persist] { ui::setMenuStyle(ui::settings.menuStyle); persist(); })
+        .real("Menu Size", &s.menuSize, 0.5f, 1.0f, 0.05f, "%.2f", "How big the whole menu is. 1.00 is the biggest.", persist)
         .noSave()
         .list("Theme", &s.accent, accents, "How the menu looks: Kerosene's own themes (Christmas adds a holiday banner), "
               "then yours, the Workshop's and your addons'. Your own: Theme Studio, just below, or a .ini file in "
@@ -487,9 +533,14 @@ static int buildAll() {
         .real("Position X", &s.x, 0.0f, 0.75f, 0.005f, "%.3f", "Horizontal position (0 = left edge). Saved automatically.", persist)
         .real("Position Y", &s.y, 0.0f, 0.40f, 0.005f, "%.3f", "Vertical position (0 = top edge).", persist)
         .real("Menu Width", &s.width, 0.20f, 0.34f, 0.005f, "%.3f", "Width as a fraction of the screen.", persist)
-        .toggle("Picture Previews", &s.pictures, "Shows the selected vehicle's picture from the game in a card "
-                "beside the menu. Off: no card, and nothing is read from the game's files.", persist)
+        // The picture options together (0.14.2): the menu's card, then the ScooterBros phone app's (Daniel210191's #257).
+        // Each switch works on its own.
+        .toggle("Picture Previews", &s.pictures, "Shows vehicle pictures beside the Kerosene menu. "
+                "ScooterBros has its own switch.", persist)
         .markNew("0.13.0")
+        .toggle("ScooterBros Preview", &s.scooterPreview, "Shows the vehicle on the left while browsing or requesting it in "
+                "ScooterBros. Paint and upgrades may differ.", persist)
+        .markNew("0.14.2")
         .toggle("Show Logo Banner", &s.showLogo, "The Kerosene banner (Kerosene\\banner.png) in the header, or the drawn wordmark.", persist)
         .toggle("Pricedown Headings", &s.pricedown, "Page titles in the GTA Pricedown font. Off: the overlay's Segoe UI.", persist)
         .toggle("Snow", &s.snow, "The Christmas banner's snow, twinkling lights and stars. Off: nothing moves, so "
@@ -561,13 +612,18 @@ static int buildAll() {
             firstperson::off();
             player::reset();
             world::reset();
-            sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
+            sandbox::reset(); nocat::ported_play::off(); nocat::ported_drive::off(); nocat::ported_modes::off(); nocat::ported_world::off(); nocat::ported_pins::off(); nocat::ported_trains::off(); nocat::ported_engines::off(); nocat::ported_fight::off(); nocat::ported_extra::off(); nocat::ported_photo::off(); nocat::ported_power::off(); nocat::ported_stance::off(); nocat::ported_radio::off(); nocat::ported_scene::off(); nocat::ported_snow::off(); nocat::ported_chaos::off(); nocat::ported_looks::off(); nocat::ported_wear::off(); nocat::ported_tune::off(); nocat::ported_stunts::off(); nocat::ported_rescue::off(); nocat::ported_people::off(); nocat::ported_route::off(); nocat::ported_screen::off(); nocat::ported_feel::off(); nocat::ported_storm::off(); nocat::ported_ball::off(); nocat::ported_flight::off(); nocat::ported_stunts2::off(); nocat::ported_funbits::off(); nocat::ported_padhud::off(); nocat::ported_views::off(); nocat::ported_corefix::off(); nocat::ported_better::off(); nocat::ported_zworld::off(); nocat::ported_darkcity::off(); nocat::ported_zattack::off(); nocat::ported_zplace::off(); nocat::ported_heatfix::off(); nocat::ported_allpads::off(); nocat::ported_picture::off(); nocat::ported_tidy::off(); nocat::ported_mults::off(); nocat::ported_qol::off(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
             visuals::reset();
             npc::reset();
             drive::off();
             vautodrive::reset();
+            vehicles::reset();  // 0.14.1: nothing left indestructible or boosted (#275, #320)
             aimassist::off();
+            surfaceGrip::off();
             bodyshape::off();
+            skin::off();
+            music::off();
+            nocat::powershare::off();
             addons::shutdown();
             studio::flush();
             ui::close();
@@ -580,8 +636,7 @@ static int buildAll() {
     static bool inFrame = false;
     inFrame = internal::on();
     ui::get(id)
-        .toggle("Skip Title Screens", &s.skipTitle, "Goes from the title straight into your save by itself, no buttons to press. "
-              "Starts working the next time you start the game. The game still needs its loading time.", persist)
+        .toggle("Faster Start", &s.skipTitle, "Straight into your save: no account screen, no camera flight, no extra waiting. Starts working the next time you start the game.", persist)
         .noSave()
         .toggle("Draw in Game Frame", &inFrame, "Draws the menu inside the game's own picture instead of in a window over it. "
               "Starts working the next time you start the game.", [] { internal::set(inFrame); inFrame = internal::on(); })
@@ -621,6 +676,7 @@ static int buildAll() {
                 "EXP options use natives whose GTA VI arguments aren't confirmed in game yet. Off: they're locked.", persist)
         .action("Turn Everything Off", "Turns off every Kerosene effect: player, world, visuals, NPCs, freecam, "
                                        "noclip, Builder Mode and the Sandbox.", [] {
+            remember::beforeOff();
             freecam::ghost(false);
             freecam::setActive(false);
             noclip::off();
@@ -628,12 +684,16 @@ static int buildAll() {
             firstperson::off();
             player::reset();
             world::reset();
-            sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
+            sandbox::reset(); nocat::ported_play::off(); nocat::ported_drive::off(); nocat::ported_modes::off(); nocat::ported_world::off(); nocat::ported_pins::off(); nocat::ported_trains::off(); nocat::ported_engines::off(); nocat::ported_fight::off(); nocat::ported_extra::off(); nocat::ported_photo::off(); nocat::ported_power::off(); nocat::ported_stance::off(); nocat::ported_radio::off(); nocat::ported_scene::off(); nocat::ported_snow::off(); nocat::ported_chaos::off(); nocat::ported_looks::off(); nocat::ported_wear::off(); nocat::ported_tune::off(); nocat::ported_stunts::off(); nocat::ported_rescue::off(); nocat::ported_people::off(); nocat::ported_route::off(); nocat::ported_screen::off(); nocat::ported_feel::off(); nocat::ported_storm::off(); nocat::ported_ball::off(); nocat::ported_flight::off(); nocat::ported_stunts2::off(); nocat::ported_funbits::off(); nocat::ported_padhud::off(); nocat::ported_views::off(); nocat::ported_corefix::off(); nocat::ported_better::off(); nocat::ported_zworld::off(); nocat::ported_darkcity::off(); nocat::ported_zattack::off(); nocat::ported_zplace::off(); nocat::ported_heatfix::off(); nocat::ported_allpads::off(); nocat::ported_picture::off(); nocat::ported_tidy::off(); nocat::ported_mults::off(); nocat::ported_qol::off(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
             visuals::reset();
             npc::reset();
             drive::off();
             vautodrive::reset();
+            vehicles::reset();  // 0.14.1: Indestructible, Auto Repair (#266, #275), Engine Power and Top Speed Boost (#320)
             aimassist::off();
+            skin::effectsOff();
+            music::reset();
+            surfaceGrip::off();
             util::notify("All Kerosene effects off");
             addons::event(KEROSENE_EVENT_EFFECTS_OFF);
         })
@@ -702,7 +762,7 @@ static int buildAll() {
             .markNew("0.13.5");
         m.integer("Pad Combo Window", &ui::settings.padWindow, 0, 400, 10, "%d ms",
                   "How close together a pad combo's two buttons must be pressed. Until then neither reaches the "
-                  "game, so RB + Left won't take cover. 0: the game gets every button at once.", [] { save(); })
+                  "game, so RB + {Left} won't take cover. 0: the game gets every button at once.", [] { save(); })
             .noSave()
             .markNew("0.13.0");
         m.action("Reset Hotkeys", "Back to the automatic keys for your emulator (menu, clean recording, Ghost "
@@ -718,7 +778,7 @@ static int buildAll() {
                 ui::refresh();
             })
             .info("Pad", "Any hotkey can be a pad combo: on its row, hold one button and press another (Xbox, "
-                  "PlayStation and Switch pads). The menu's is RB + d-pad left.",
+                  "PlayStation and Switch pads). The menu's is RB + {Up}, unless you change it.",
                   [] { return ui::padComboName(ui::padCombo(ui::Hotkey::Menu)); })
             .markNew("0.11.0")
             .info("Emulator", "Sets the automatic keys. Keys an emulator uses itself can't be hotkeys (darner F1-F3, "
@@ -771,7 +831,7 @@ static int buildAll() {
     // 0.13.1: what powers Kerosene (libraries, data, research), not who helped: contributors and issue reporters are in
     // docs/CREDITS.md and the changelog.
     ui::get(about)
-        .info("nocat.menu", "Built on Kerosene by ACDevkit and contributors (github.com/ACDevkit/Kerosene) and the ViceHook SDK.", [] { return std::string("v0.3"); })
+        .info("nocat.menu", "Built on Kerosene by ACDevkit and contributors (github.com/ACDevkit/Kerosene) and the ViceHook SDK.", [] { return std::string("v0.4"); })
         .info("Target", "", [] { return std::string(KEROSENE_GAME_BUILD_STR); })
         .info("ViceHook", "Script hook, overlay and spawn calls: github.com/0x000NULL/vicehook (MIT).")
         .info("GTA VI NativeDB", "Native names and signatures: ScriptHook VI's NativeDB (CC BY 4.0), github.com/modpapi/scripthook-vi.")

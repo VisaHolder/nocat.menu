@@ -37,17 +37,21 @@
 // waypoint. A speed change goes to the running task instead of giving it again, and a style change is applied once.
 // UI fiber (vehicles::tick, menu actions, the hotkey).
 #include "kerosene.h"
+#include "../ported/ported_better_math.inl"
 
 namespace vautodrive {
 namespace {
 // GTA V driving-style flags (the task's int). Unverified in GTA VI: if a style misbehaves, the log line says which.
-// GTA V's bits used here: 256 go off-road when avoiding, 512 drive into oncoming traffic, 262144 use shortcut links,
-// 2097152 use switched-off nodes (dirt tracks, closed roads), 4194304 prefer a navmesh route (across open ground).
+// GTA V's bits used here: 1 stop behind other vehicles, 128 stop at red lights, 256 go off-road when avoiding, 512 drive
+// into oncoming traffic, 262144 use shortcut links, 2097152 use switched-off nodes (dirt tracks, closed roads), 4194304
+// prefer a navmesh route (across open ground).
 struct Style { const char* name; int flags; float aggression; bool road; };
 const Style kStyles[] = {
     {"Calm (obeys traffic)", 786603, 0.0f, true},                        // stops at lights, keeps to its lane
-    {"Fast (avoids traffic)", 786468, 0.5f, true},                       // overtakes and goes round traffic, ignores lights
-    {"Aggressive (rushed)", 1074528293 | 256 | 512 | 2097152, 1.0f, true},  // as fast as it can, cuts through, dirt tracks too
+    {"Fast (avoids traffic)", 786468 | 1 | 2 | 8 | 16, 0.5f, true},                       // overtakes and goes round traffic, ignores lights
+    // As fast as it can, cuts through, dirt tracks too. GTA V's "rushed" (1074528293) without its bit 1: with it the car
+    // waited behind whoever stopped at a red light (#351).
+    {"Aggressive (rushed)", 1074528292 | 8 | 16 | 256 | 512 | 2097152, 0.5f, true},
     {"Off-Road (shortest way)", 786468 | 256 | 512 | 2097152 | 4194304, 1.0f, false},  // straight at it, across fields
 };
 constexpr int kStyleCount = int(sizeof kStyles / sizeof *kStyles);
@@ -109,6 +113,10 @@ double g_restyleAt = 0;                    // a style picked while driving: appl
 float g_closest = 0, g_progressRef = 0;    // the closest it came, and the distance progress is measured from
 double g_noProgress = 0, g_progressAt = 0; // seconds moving without progress, and when that was last counted
 std::string g_query;                       // Drive to a Place: what you typed
+nocat::better::RoadLimit g_limit;          // the road's limit
+float g_cap = 0;                           // no faster than this because of it (m/s); 0: no cap
+double g_capAt = 0;                        // when that was last changed
+bool g_limitBad = false;                   // the game's answer couldn't be read: not asked again
 int g_savedMenu = -1, g_placesMenu = -1;
 
 std::wstring iniPath() { return util::dataDir() + L"settings.ini"; }
@@ -201,7 +209,8 @@ Vector3 roadNear(const Vector3& wp, float carZ) {
 float cruise() {
     int kmh = g_slow ? std::min(g_speedKmh, kSlowKmh) : g_speedKmh;
     if (g_kind == Kind::Plane) kmh = std::max(kmh, kPlaneMinKmh);
-    return float(kmh) / 3.6f;
+    const float v = float(kmh) / 3.6f;
+    return g_cap > 0.f && g_kind == Kind::Car ? std::min(v, g_cap) : v;
 }
 
 float arriveAt() { return air() ? kArriveAir : kArrive; }
@@ -313,6 +322,23 @@ void end(const char* why) {
     if (why && *why) util::notify(why);
 }
 
+float limitNow(const Vehicle& v) {  // the limit where the car is, m/s, as the game says it; -1: it doesn't
+    constexpr uint64_t kLimit = 0x0E2EAF351DD42328ull;
+    if (g_limitBad || !game::exists(v) || !game::nativeOk(kLimit)) return -1.f;
+    NC_TRY { return vh::invoke<float>(kLimit, v, FALSE); } NC_EXCEPT(0) { g_limitBad = true; }
+    return -1.f;
+}
+// Four times a second while a car drives by itself. The running task gets a new speed at most once a second (slower: twice), and only for a real change.
+void keepLimit(const Ped& me, const Vehicle& v, double now) {
+    if (g_kind != Kind::Car) return;
+    const float cap = nocat::better::limitCap(g_style, g_style <= 1 ? g_limit.read(limitNow(v), now) : -1.f);
+    if (std::fabs(cap - g_cap) < 0.8f || now - g_capAt < (cap > 0.f && (g_cap <= 0.f || cap < g_cap) ? 0.5 : 1.0)) return;
+    const float was = cruise();
+    g_cap = cap;
+    g_capAt = now;
+    if (std::fabs(cruise() - was) >= 0.5f) TASK::SET_DRIVE_TASK_CRUISE_SPEED(me, cruise());
+}
+
 // Another vehicle within 4.5 m of this point (the spot just ahead of or behind the car).
 bool vehicleNear(const Vector3& p) {
     for (const Vehicle& o : game::nearbyVehicles(25.f, 24))
@@ -325,7 +351,7 @@ bool driveKeyDown() {
     static const int keys[] = {'W', 'A', 'S', 'D', VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT};
     for (int k : keys) if (ui::keyDown(k)) return true;
     util::Pad pad{};
-    if (util::padState(&pad)) {
+    if (util::padFollow(&pad)) {  // 0.14.5 (#341): with pad_input=0 too, the pad still takes the wheel back
         constexpr int kStick = 16000, kTrigger = 60;  // well past the dead zone: a resting stick or finger isn't driving
         if (std::abs(int(pad.lx)) > kStick || std::abs(int(pad.ly)) > kStick || pad.leftTrigger > kTrigger || pad.rightTrigger > kTrigger)
             return true;
@@ -371,6 +397,9 @@ void begin(Target t, const Vector3& to, const std::string& label) {
     g_label = label;
     if (t != Target::Wander) setTarget(to, at);
     g_car = v;
+    g_limit = {};
+    g_cap = 0;
+    g_capAt = 0;
     g_phase = Phase::Driving;
     g_since = util::now();
     g_next = 0;
@@ -418,6 +447,7 @@ void start() {
 
 void stop() { end("Auto Drive stopped"); }
 void reset() { end(""); }  // Turn Everything Off, Unload: quietly
+
 
 void toggle() {
     if (active()) stop();
@@ -473,6 +503,7 @@ void tick(double now) {
         return giveTask(me, v);
     }
 
+    if (!resuming) keepLimit(me, v, now);
     const Vector3 at = game::coords(v);
     if (g_target == Target::Waypoint) {
         Vector3 wp;
@@ -592,8 +623,8 @@ int buildMenu() {
         .action("Cruise Around", "No destination: the car wanders the city on the roads until you take the wheel. "
                 "Good for filming. Cars only.", [] { begin(Target::Wander, Vector3{}, ""); })
         .action("Stop Auto Drive", "Gives the wheel back to you.", [] { stop(); })
-        .integer("Auto Drive Speed", &g_speedKmh, 30, 200, 10, "%d km/h", "The speed Auto Drive keeps (it slows for "
-                 "corners and the end). Changes at once and is remembered.", [] { applyChange(); })
+        .integer("Auto Drive Speed", &g_speedKmh, 30, 200, 10, "%d km/h", "The most it drives. Calm keeps to the road's "
+                 "speed limit, Fast goes a little over it.", [] { applyChange(); })
         .list("Driving Style", &g_style, styles, "Calm obeys traffic rules, Fast weaves and runs red lights, "
               "Aggressive goes flat out, Off-Road cuts across fields. Changes at once.", [] { applyChange(true); })
         .info("Vehicle Type", "What Auto Drive treats your vehicle as: Car, Boat, Helicopter (lands at the end) or "

@@ -565,6 +565,12 @@ int buildRadioMenu() {
     return id;
 }
 
+bool movesSea(float* level) {  // powershare.cpp
+    const bool on = g_water != 0.f || g_waterSent != 0.f;
+    if (on) *level = g_waterAt;
+    return on;
+}
+
 void tick(double now) {
     if (g_noMap || g_mapHeld || g_bigMap || g_bigHeld) mapTick(now);
     if (g_noHud || g_hudWant.load(std::memory_order_relaxed)) hudTick(now);

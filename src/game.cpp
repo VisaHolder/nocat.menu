@@ -9,9 +9,11 @@
 //  * Every native call is guarded by ViceHook (a fault is caught and returns zeros), so probing a native
 //    whose layout is unknown cannot crash the game, but results are always validated before use.
 #include "kerosene.h"
+namespace nocat::ported_zworld { bool unarmed(const Entity& e); bool outOfWorld(const Entity& e); }  // Zombie World
 
 #include <memory>
 
+extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp: 0 peds, 1 vehicles
 namespace game {
 
 namespace id {
@@ -188,7 +190,7 @@ static Ped storyPedNow(uint32_t hash) {
 }
 static bool leadsKnown() { return persRecord(kJason).valid() || persRecord(kLucia).valid(); }
 // 1 Jason, 0 Lucia, -1 neither, by the ped the game has for each and by the ped's own record.
-static int leadOf(const Ped& p) {
+int leadOf(const Ped& p) {
     if (!exists(p)) return -1;
     if (storyPedNow(kJason) == p) return 1;
     if (storyPedNow(kLucia) == p) return 0;
@@ -366,12 +368,37 @@ static int seatOf(const Ped& p, const Vehicle& v) {
         if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, s) == p) return s;
     return -2;
 }
+// What is between two points (ViceHook 0.32.0's raycast): 1 something, 0 nothing, -1 no answer (an older ViceHook has no rays).
+int ray(const Vector3& from, const Vector3& to, const Entity& ignore, bool glassStops, Vector3* at, Entity* what) {
+    struct Hit { Vector3 pos, normal; Entity entity; } hit;
+    static_assert(sizeof(Hit) == 48, "as ViceHook fills it");
+    using Cast = int (*)(const Vector3*, const Vector3*, int, Entity, int, Hit*);
+    static const Cast cast = [] {
+        const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+        return vh ? reinterpret_cast<Cast>(reinterpret_cast<void*>(GetProcAddress(vh, "raycast"))) : nullptr;
+    }();
+    const int got = cast ? cast(&from, &to, -1, ignore, glassStops ? 4 : 7, &hit) : -1;
+    if (got == 1) { if (at) *at = hit.pos; if (what) *what = hit.entity; }
+    return got;
+}
+// coords() is the middle of a body and SET_ENTITY_COORDS wants the place under its feet. As it is where nothing is near under it (falling, a jump, deep water).
+Vector3 feetAt(Vector3 middle, Entity ignore) {
+    for (int i = 0; i < 2; ++i) {
+        Vector3 under;
+        Entity what;
+        if (ray(middle, vec(middle.x, middle.y, middle.z - 1.6f), ignore, false, &under, &what) != 1) break;
+        if (what.valid() && isPed(what)) { ignore = what; continue; }  // the body before, still there
+        middle.z = under.z;
+        break;
+    }
+    return middle;
+}
 // Put `np` exactly where `from` is (or in its seat). Call after control has moved.
 static void placeLike(const Ped& np, Vector3 pos, float h, const Vehicle& veh, int seat) {
     if (seat >= -1 && exists(veh)) {
         PED::SET_PED_INTO_VEHICLE(np, veh, seat);
     } else {
-        teleport(np, pos);
+        teleport(np, feetAt(pos, np));
         ENTITY::SET_ENTITY_HEADING(np, h);
     }
 }
@@ -1073,7 +1100,7 @@ static bool recoverStory(std::string* why) {
         if (target == me()) { fixBody(hash, unsure || g_away); return backHome(hash, "rebuilt in place"); }
         wake(target);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(target, FALSE, FALSE);  // out of whatever the game had them doing (a car too)
-        teleport(target, pos);
+        teleport(target, feetAt(pos, cur));
         ENTITY::SET_ENTITY_HEADING(target, h);
         WAIT(300);  // never the same frame as the switch
         for (int i = 0; i < 20 && !vh::invoke<BOOL>(0x317FC19343F91A7Bull, target); ++i) WAIT(50);  // ready for a switch
@@ -1134,7 +1161,7 @@ static bool restoreOriginalImpl(std::string* why) {
         const int seat = seatOf(cur, veh);
         const Ped orig = g_original;
         hide(orig, false);
-        teleport(orig, pos);
+        teleport(orig, feetAt(pos, cur));
         ENTITY::SET_ENTITY_HEADING(orig, h);
         if (takeControl(orig, wasBorrowed ? FALSE : TRUE)) {
             leaveForHome(cur, wasBorrowed, orig);
@@ -1272,7 +1299,10 @@ void transformTick(double now) {
 }
 
 // ---- deletion -------------------------------------------------------------------------------------
+bool (*nocatTrainHas)(const Entity& e) = nullptr;     // ported_trains.cpp: a car of the train we spawned
+int (*nocatTrainDelete)(const Entity& e) = nullptr;   // ... the whole train goes, never one car out of its middle (-1: not while you're in it)
 bool deleteEntity(Entity& e) {
+    if (const int r = nocatTrainDelete ? nocatTrainDelete(e) : 0) { if (r > 0) e = Entity{}; return r > 0; }
     if (!exists(e)) { e = Entity{}; return true; }
     if (e == me()) return false;  // never the player
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
@@ -1298,7 +1328,11 @@ static void remember(const Entity& e) {
         g_ours.erase(std::remove_if(g_ours.begin(), g_ours.end(), [](const Entity& o) { return !exists(o); }), g_ours.end());
     if (g_ours.size() < 512) g_ours.push_back(e);
 }
+static std::vector<Entity> g_nocatQuiet;
+const std::vector<Entity>& nocatMade() { return g_ours; }
+bool nocatQuiet(const Entity& e) { return std::find(g_nocatQuiet.begin(), g_nocatQuiet.end(), e) != g_nocatQuiet.end(); }
 bool spawnedByKerosene(const Entity& e) {
+    if (nocatTrainHas && nocatTrainHas(e)) return true;
     for (const Entity& o : g_ours)
         if (o == e) return true;
     return false;
@@ -1310,7 +1344,11 @@ bool spawnedByKerosene(const Entity& e) {
 bool streetEntity(const Entity& e) {
     if (spawnedByKerosene(e)) return true;
     const uint32_t pop = ENTITY::GET_ENTITY_POPULATION_TYPE(e);
-    return pop >= 1 && pop <= 5;
+    if (pop == 6 && (ENTITY::IS_ENTITY_A_PED(e) & 0xFF)) {  // not a story character among them
+        const Entity pc = PERSCHAR::_GET_PERSCHAR_INDEX_FROM_PED_INDEX(Ped(e));
+        return !(pc.valid() && PERSCHAR::VI_GET_PERSCHAR_CHARACTER_HASH(pc));
+    }
+    return pop >= 1 && pop <= 6;
 }
 
 bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out) {
@@ -1334,9 +1372,9 @@ bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out) {
 // An object (a prop, Spawn by Hash, 0.12.0; the same create as Kyuhl's Spooner, #106): Kerosene's own slot first, then
 // ViceHook's spawnObject. Kept as Kerosene's
 // (Clear Area clears it); addons hear of peds and vehicles only (their API has no object kind).
-bool createObject(uint64_t key, Vector3 pos, Object* out) {
+bool createObject(uint64_t key, Vector3 pos, Object* out, bool dynamic) {
     std::string why;
-    if (!vspawn::object(key, pos, out, &why)) {
+    if (!vspawn::object(key, pos, out, &why, dynamic)) {
         // 0.13.1: one the game is still making isn't asked for again (it would land too: a second one later).
         if (vspawn::lastTimedOut()) {
             util::log("create object 0x%016llX: %s; not asked for again", (unsigned long long)key, why.c_str());
@@ -1370,6 +1408,10 @@ bool createPed(uint64_t key, Vector3 pos, float heading, Ped* out) {
     show(*out);
     remember(*out);
     if (!g_quietSpawns) addons::entitySpawned(KEROSENE_ENTITY_PED, key, *out);
+    else {
+        if (g_nocatQuiet.size() >= 32) g_nocatQuiet.erase(g_nocatQuiet.begin());
+        g_nocatQuiet.push_back(*out);
+    }
     return true;
 }
 
@@ -1477,8 +1519,8 @@ Ped recentAimedPed(double maxAge) {
 
 // ---- nearby entities ------------------------------------------------------------------------------------
 // GET_PED_NEARBY_PEDS / _VEHICLES don't fill the buffer you pass: they write a pointer to the game's own
-// managed array into its first cell. Seen in game 2026-12-02: array object = {type, ?, count, ?, element type,
-// then 16-byte entity references from qword 5}. Every reference is still checked with DOES_ENTITY_EXIST.
+// managed array into its first cell: {type, u32 count at +0x08, u32 room, u32 size of one (16) at +0x10, .., then 16-byte
+// entity references from +0x28}. (That size was once taken for the count: never more than 16 were read.) Every reference is still checked with DOES_ENTITY_EXIST.
 // If the array isn't there (another build), the scan falls back to GET_CLOSEST_* sampled on a ring.
 namespace {
 bool readablePtr(uint64_t p, size_t n) {
@@ -1499,9 +1541,16 @@ bool scanManaged(Fill fill, Accept accept) {
     uint64_t arr = buf[0];
     if (!readablePtr(arr, 0x30)) return false;
     const uint64_t* q = reinterpret_cast<const uint64_t*>(arr);
-    uint64_t count = q[2];
-    if (count > 512) return false;
+    const uint32_t* head = reinterpret_cast<const uint32_t*>(arr);
+    uint64_t count = head[2];
+    static bool s_said = false;
+    if (!s_said && count) {
+        s_said = true;
+        util::log("nearby: the game's list: %u entries of %u bytes%s", head[2], head[4], head[4] == 16 ? "" : ": not the layout known, the other ways are used");
+    }
+    if (count > 4096 || (count && head[4] != 16)) return false;
     if (count == 0) return true;
+    count = std::min<uint64_t>(count, 512);
     if (!readablePtr(arr + 0x28, size_t(count) * 16)) return false;
     for (uint64_t i = 0; i < count; ++i) {
         Entity e;
@@ -1513,71 +1562,96 @@ bool scanManaged(Fill fill, Accept accept) {
 }
 }  // namespace
 
-std::vector<Ped> nearbyPeds(float radius, int max) {
-    std::vector<Ped> out;
-    Ped self = me();
-    if (!self.valid()) return out;
-    Vector3 c = coords(self);
-    auto accept = [&](const Entity& e) {
-        if ((int)out.size() >= max || e == self) return false;
-        for (const Ped& o : out)
-            if (o == e) return false;
-        if (!ENTITY::DOES_ENTITY_EXIST(e) || !ENTITY::IS_ENTITY_A_PED(e) || PED::IS_PED_A_PLAYER(e)) return false;
-        if (dist(coords(e), c) > radius) return false;
-        out.push_back(e);
-        return true;
+// 0.15.0 (#162): everyone the game has loaded, nearest first (pools.cpp's list, looked at again after a quarter of a second,
+// or later where a look takes long). The game's own short list is still read: it has who came since the last look at the
+// whole one. In the whole list are also those nobody can see: the ones the game has ready for a mission, and your own
+// character while you are somebody else. They're left alone, unless the short list has them too.
+namespace {
+struct Seen { Entity e; Vector3 at; };
+struct Everyone { std::vector<Seen> seen; double at = -1e9, every = 0.25; bool said = false; } g_everyone[2];  // 0 peds, 1 vehicles
+const std::vector<Seen>& everyone(int kind) {
+    Everyone& l = g_everyone[kind];
+    const double now = util::now();
+    if (now >= l.at && now - l.at < l.every) return l.seen;
+    static Entity all[1024];
+    const int n = std::max(0, std::min(1024, nocatAll(kind, all, 1024)));
+    l.seen.clear();
+    for (int i = 0; i < n; ++i)
+        if (exists(all[i])) l.seen.push_back({all[i], coords(all[i])});
+    l.at = util::now();
+    const double took = l.at - now;
+    l.every = std::min(2.0, std::max(0.25, took * 50));
+    if (!l.said && n) {
+        l.said = true;
+        util::log("nearby: %d %s in the game's whole list, read in %.1f ms", int(l.seen.size()), kind ? "vehicles" : "people", took * 1000);
+    }
+    return l.seen;
+}
+// How far anything can have moved since that look, at most (metres).
+float movedSince(int kind) { return 5.f + 120.f * float(std::min(10.0, std::max(0.0, util::now() - g_everyone[kind].at))); }
+
+template <typename Scan, typename Ring, typename Fits>
+std::vector<Entity> nearby(int kind, float radius, int max, const Scan& scan, const Ring& ring, const Fits& fits) {
+    const Vector3 c = coords(me());
+    std::vector<std::pair<float, Entity>> found;
+    const auto accept = [&](const Entity& e, bool hiddenToo) {
+        for (const auto& o : found)
+            if (o.second == e) return;
+        if (!ENTITY::DOES_ENTITY_EXIST(e)) return;
+        const float d = dist(coords(e), c);
+        if (d <= radius && fits(e) && (hiddenToo || ENTITY::IS_ENTITY_VISIBLE(e))) found.push_back({d, e});
     };
-    bool managed = nativeOk(id::GET_PED_NEARBY_PEDS) &&
-                   scanManaged([&](Any buf) { PED::GET_PED_NEARBY_PEDS(self, buf, -1); }, accept);
-    // Ring sampling only when the game's list can't be read at all. An empty list is an answer, not a failure:
-    // the GET_CLOSEST_* natives fault while the world is still loading (GET_CLOSEST_VEHICLE, 2026-12-05).
-    if (!managed) {
-        // Ring sampling: the closest ped to 9 points around the player.
+    const bool listed = scan([&](const Entity& e) { accept(e, true); });
+    const std::vector<Seen>& all = everyone(kind);
+    if (!all.empty()) {
+        const float reach = radius + movedSince(kind);
+        for (const Seen& s : all)
+            if (dist(s.at, c) <= reach) accept(s.e, false);
+    } else if (!listed) {
+        // Ring sampling only when neither list can be read. An empty one is an answer, not a failure: the GET_CLOSEST_* natives
+        // fault while the world is still loading (GET_CLOSEST_VEHICLE, 2026-12-05).
         const float r = radius * 0.6f;
-        for (int i = -1; i < 8 && (int)out.size() < max; ++i) {
+        for (int i = -1; i < 8 && int(found.size()) < max; ++i) {
             Vector3 p = c;
             if (i >= 0) { p.x += r * std::cos(i * 0.785398f); p.y += r * std::sin(i * 0.785398f); }
-            Entity found;
-            if (PED::GET_CLOSEST_PED(p, radius * 0.5f, TRUE, TRUE, reinterpret_cast<Any>(&found), FALSE, FALSE, FALSE, FALSE))
-                accept(found);
+            const Entity e = ring(p);
+            if (e.valid()) accept(e, true);
         }
     }
-    // Nearest first, each ped's distance read once (0.12.1: the sort read two positions per comparison).
-    std::vector<std::pair<float, Ped>> byDist;
-    byDist.reserve(out.size());
-    for (const Ped& p : out) byDist.push_back({dist(coords(p), c), p});
-    std::stable_sort(byDist.begin(), byDist.end(), [](const std::pair<float, Ped>& a, const std::pair<float, Ped>& b) { return a.first < b.first; });
-    for (size_t i = 0; i < out.size(); ++i) out[i] = byDist[i].second;
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (found.size() > size_t(std::max(0, max))) found.resize(size_t(std::max(0, max)));
+    std::vector<Entity> out;
+    out.reserve(found.size());
+    for (const auto& f : found) out.push_back(f.second);
     return out;
+}
+}  // namespace
+
+std::vector<Ped> nearbyPeds(float radius, int max) {
+    const Ped self = me();
+    if (!self.valid()) return {};
+    const Ped base = basePed();
+    const std::vector<Entity> found = nearby(
+        0, radius, max,
+        [&](const auto& take) { return nativeOk(id::GET_PED_NEARBY_PEDS) && scanManaged([&](Any buf) { PED::GET_PED_NEARBY_PEDS(self, buf, -1); }, take); },
+        [&](Vector3 p) {
+            Entity e;
+            return PED::GET_CLOSEST_PED(p, radius * 0.5f, TRUE, TRUE, reinterpret_cast<Any>(&e), FALSE, FALSE, FALSE, FALSE) ? e : Entity{};
+        },
+        [&](const Entity& e) { return e != self && e != base && ENTITY::IS_ENTITY_A_PED(e) && !PED::IS_PED_A_PLAYER(e) && !nocat::ported_zworld::outOfWorld(e); });
+    return std::vector<Ped>(found.begin(), found.end());
 }
 
 std::vector<Vehicle> nearbyVehicles(float radius, int max) {
-    std::vector<Vehicle> out;
-    Ped self = me();
-    if (!self.valid()) return out;
-    Vector3 c = coords(self);
-    Vehicle mine = vehicle();
-    auto accept = [&](const Entity& e) {
-        if ((int)out.size() >= max || e == mine) return false;
-        for (const Vehicle& o : out)
-            if (o == e) return false;
-        if (!ENTITY::DOES_ENTITY_EXIST(e) || !ENTITY::IS_ENTITY_A_VEHICLE(e)) return false;
-        if (dist(coords(e), c) > radius) return false;
-        out.push_back(e);
-        return true;
-    };
-    bool managed = nativeOk(id::GET_PED_NEARBY_VEHICLES) &&
-                   scanManaged([&](Any buf) { PED::GET_PED_NEARBY_VEHICLES(self, buf); }, accept);
-    if (!managed) {  // see nearbyPeds: GET_CLOSEST_VEHICLE faulted (0xC0000005) on load, 2026-12-05
-        const float r = radius * 0.6f;
-        for (int i = -1; i < 8 && (int)out.size() < max; ++i) {
-            Vector3 p = c;
-            if (i >= 0) { p.x += r * std::cos(i * 0.785398f); p.y += r * std::sin(i * 0.785398f); }
-            // 70: the flags ViceMenu passes (tested in game, 2026-11-30).
-            accept(VEHICLE::GET_CLOSEST_VEHICLE(p, radius * 0.5f, 0, 70));
-        }
-    }
-    return out;
+    const Ped self = me();
+    if (!self.valid()) return {};
+    const Vehicle mine = vehicle();
+    const std::vector<Entity> found = nearby(
+        1, radius, max,
+        [&](const auto& take) { return nativeOk(id::GET_PED_NEARBY_VEHICLES) && scanManaged([&](Any buf) { PED::GET_PED_NEARBY_VEHICLES(self, buf); }, take); },
+        [&](Vector3 p) { return Entity(VEHICLE::GET_CLOSEST_VEHICLE(p, radius * 0.5f, 0, 70)); },  // 70: the flags ViceMenu passes (tested in game, 2026-11-30)
+        [&](const Entity& e) { return e != mine && ENTITY::IS_ENTITY_A_VEHICLE(e); });
+    return std::vector<Vehicle>(found.begin(), found.end());
 }
 
 // The game's nearby list of any ped (what its AI knows is around it): the same managed array nearbyPeds reads for
@@ -1589,7 +1663,7 @@ std::vector<Ped> pedsNear(const Ped& who, int max) {
     Ped self = me();
     scanManaged([&](Any buf) { PED::GET_PED_NEARBY_PEDS(who, buf, -1); }, [&](const Entity& e) {
         if ((int)out.size() >= max || e == self || e == who) return false;
-        if (!ENTITY::DOES_ENTITY_EXIST(e) || !ENTITY::IS_ENTITY_A_PED(e) || PED::IS_PED_A_PLAYER(e)) return false;
+        if (!ENTITY::DOES_ENTITY_EXIST(e) || !ENTITY::IS_ENTITY_A_PED(e) || PED::IS_PED_A_PLAYER(e) || nocat::ported_zworld::outOfWorld(e)) return false;
         out.push_back(e);
         return true;
     });
@@ -1624,7 +1698,7 @@ Vector3 norm(Vector3 v) {
 }
 }  // namespace
 
-bool rotIsDegrees() { return g_units != 2; }
+bool rotIsDegrees() { return g_units == 1; }
 bool rotUnitsKnown() { return g_units != 0; }
 
 void learnRotationUnits() {
@@ -1691,7 +1765,7 @@ const int kWeaponSetCount = 4;
 static const char* const kWeaponSets[] = {"LOADOUT_CHEAT_BASIC_WEAPONS", "LOADOUT_CHEAT_GUNSLINGER_WEAPONS",
                                           "LOADOUT_CHEAT_HEAVY_WEAPONS", "LOADOUT_CHEAT_STEALTH_WEAPONS"};
 void giveWeaponSet(const Ped& p, int index) {
-    if (!exists(p) || index < 0 || index >= kWeaponSetCount) return;
+    if (!exists(p) || index < 0 || index >= kWeaponSetCount || nocat::ported_zworld::unarmed(p)) return;
     WEAPON::_GIVE_WEAPON_COLLECTION_TO_PED(p, util::joaat(kWeaponSets[index]), util::joaat("loadout"));
 }
 

@@ -35,6 +35,8 @@
 // request #15).
 #include "kerosene.h"
 
+namespace game { int ray(const Vector3& from, const Vector3& to, const Entity& ignore, bool glassStops, Vector3* at, Entity* what); }  // game.cpp
+
 namespace teleport {
 namespace {
 // Where you're held while the collision streams in, and for how long at most. The game streams collision around
@@ -48,6 +50,8 @@ constexpr int kSettleMaxMs = 1500;      // ... and the game's "collision loaded"
 constexpr int kExactMinMs = 250;
 constexpr int kExactMaxMs = 3000;
 constexpr double kWatchSecs = 2.5;
+constexpr float kEdgeDrop = 15.f;       // off an edge with the ground this near: left alone
+constexpr float kNotDeep = -3.f;        // lower than this isn't taken for ground: the sea bed
 
 bool g_busy = false;
 uint32_t g_gen = 0;  // one per landing: a rescue queued for an older one does nothing
@@ -62,6 +66,9 @@ struct Watch {
     std::string label;
     double until = 0;
     int rescues = 0;
+    bool room = false;    // on foot, on the ground, with nothing around you when you were let go: looked at again
+    double lookAt = 0;
+    bool found = false;   // put on the surface the probe found, not on an exact spot
 };
 Watch g_watch;
 
@@ -84,6 +91,15 @@ void release(const Entity& e) {
 float lift(const Entity& e) {
     if (game::isPed(e)) return 1.0f;
     return vehicles::baseHeight(e) + 0.3f;
+}
+
+// The ground under a spot in the air (game::groundZ looks from 1,000 m down, so a roof hides what's under it).
+bool groundUnder(Vector3 from, float* z) {
+    alignas(16) float found[4] = {};
+    alignas(16) float normal[4] = {};
+    if (!MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD(from, reinterpret_cast<Any>(found), reinterpret_cast<Any>(normal))) return false;
+    *z = found[0];
+    return std::isfinite(*z);
 }
 
 // The water surface at x, y above `ground`, if the game reports one there. The reference height is tried just above
@@ -243,6 +259,69 @@ bool streetBeside(const Entity& e, float x, float y, float ground, bool below, V
     return false;
 }
 
+// ---- not inside a thing (vicehook's menu, MIT) ----
+// The thing (never the map, never a person) that spot is inside: level rays from two opposite sides that stop at the same one have it between them.
+bool thingAround(const Vector3& at, float ground, const Entity& ignore, Entity* thing) {
+    for (float reach : {1.f, 2.f, 4.f})
+        for (float up : {0.4f, 1.2f})
+            for (int a = 0; a < 4; ++a) {
+                const float x = std::cos(a * 0.7853982f) * reach, y = std::sin(a * 0.7853982f) * reach;
+                const Vector3 to = game::vec(at.x, at.y, ground + up);
+                Entity one, other;
+                const int got = game::ray(game::vec(at.x + x, at.y + y, to.z), to, ignore, false, nullptr, &one);
+                if (got < 0) return false;
+                if (got != 1 || !one.valid() || game::isPed(one)) continue;
+                if (game::ray(game::vec(at.x - x, at.y - y, to.z), to, ignore, false, nullptr, &other) != 1 || !(other == one)) continue;
+                *thing = one;
+                return true;
+            }
+    return false;
+}
+// Room for a person: not inside a thing, and nothing within 0.6 m, the map too.
+bool roomAt(const Vector3& at, float ground, const Entity& ignore) {
+    for (float up : {0.4f, 1.2f})
+        for (int a = 0; a < 8; ++a)
+            if (game::ray(game::vec(at.x, at.y, ground + up), game::vec(at.x + std::cos(a * 0.7853982f) * 0.6f, at.y + std::sin(a * 0.7853982f) * 0.6f, ground + up), ignore, false, nullptr,
+                          nullptr) != 0) return false;
+    Entity thing;
+    return !thingAround(at, ground, ignore, &thing);
+}
+// Nothing but that thing between the two, asked from both ends: no wall, window or fence.
+bool openBetween(const Vector3& a, const Vector3& b, const Entity& thing, const Entity& ignore) {
+    for (int way = 0; way < 2; ++way) {
+        Entity hit;
+        const int got = game::ray(way ? b : a, way ? a : b, ignore, true, nullptr, &hit);
+        if (got != 0 && !(got == 1 && hit.valid() && hit == thing)) return false;
+    }
+    return true;
+}
+// e is held on foot at *surf (the ground's height): is it inside a hedge or another thing, then the nearest spot with room, within 6 m. Worker fiber, a spot a frame.
+// 0: nothing around it, 1: *surf is the new spot, -1: inside, and no room near.
+int roomBeside(const Entity& e, Vector3* surf) {
+    const Vector3 at = *surf, held = game::vec(at.x, at.y, at.z + lift(e));
+    Entity thing;
+    if (!thingAround(at, at.z, e, &thing)) return 0;
+    std::string tried;
+    for (float ring : {1.f, 1.5f, 2.f, 3.f, 4.5f, 6.f})
+        for (int a = 0; a < 8; ++a) {
+            WAIT(0);
+            if (!usable(e)) return -1;
+            game::teleport(e, held);
+            Vector3 p = game::vec(at.x + std::cos(a * 0.7853982f) * ring, at.y + std::sin(a * 0.7853982f) * ring, held.z);
+            float z = 0.f, w = 0.f;
+            // another floor, a roof or a drop is no spot beside it, and neither is water
+            if (!game::groundZ(p, &z) || std::fabs(z - at.z) > 1.5f) { tried += 'g'; continue; }
+            if (waterAt(p.x, p.y, z, &w)) { tried += 'w'; continue; }
+            if (!roomAt(p, z, e)) { tried += 'r'; continue; }
+            if (!openBetween(game::vec(at.x, at.y, at.z + 1.2f), game::vec(p.x, p.y, z + 1.2f), thing, e)) { tried += 'b'; continue; }
+            util::log("teleport: (%.1f, %.1f) is inside a thing (model %016llX): %.1f m beside it, at (%.1f, %.1f, %.1f)", at.x, at.y, (unsigned long long)game::modelOf(thing), ring, p.x, p.y, z);
+            *surf = game::vec(p.x, p.y, z);
+            return 1;
+        }
+    util::log("teleport: (%.1f, %.1f) is inside a thing (model %016llX) and there's no room within 6 m (%s)", at.x, at.y, (unsigned long long)game::modelOf(thing), tried.c_str());
+    return -1;
+}
+
 struct Landing { bool ok = false, water = false, seaLevel = false; float ground = 0.f, z = 0.f; int ms = 0; float heldAt = 0.f; bool gameSaid = false; };
 
 // Find the ground under x, y with e held over it. Worker fiber.
@@ -334,6 +413,8 @@ void watch(const Entity& e, Vector3 at, float floor, Vector3 home, float homeHea
     g_watch.label = label;
     g_watch.until = util::now() + kWatchSecs;
     g_watch.rescues = 0;
+    g_watch.found = g_watch.room = false;
+    g_watch.lookAt = util::now() + 0.5;
 }
 
 }  // namespace
@@ -396,6 +477,10 @@ static Result landImpl(Request r) {
     if (r.street && !L.water && streetBeside(e, x, y, L.ground, r.streetBelow, &surf))
         util::log("teleport: %s: ground %.1f is a roof: the street at (%.1f, %.1f, %.1f) instead", label.c_str(), L.ground, surf.x, surf.y, surf.z);
     if (!usable(e)) return out;
+    const bool foot = game::isPed(e) && !L.water;
+    if (foot) game::teleport(e, game::vec(surf.x, surf.y, surf.z + up));
+    const int beside = foot ? roomBeside(e, &surf) : -1;
+    if (!usable(e)) return out;
     const Vector3 at = game::vec(surf.x, surf.y, surf.z + up);
     game::teleport(e, at);
     face(e, r);
@@ -404,6 +489,8 @@ static Result landImpl(Request r) {
     util::log("teleport: %s: (%.1f, %.1f) ground %.1f%s found in %d ms (held at %.0f m, collision %s), put at %.1f", label.c_str(), x, y,
               L.ground, waterNote.c_str(), L.ms, L.heldAt, L.gameSaid ? "reported loaded" : "found by probe", at.z);
     watch(e, at, (L.water ? std::min(L.ground, L.z) - 10.f : surf.z - 4.f), home, homeHeading, label);
+    g_watch.found = !L.water;
+    g_watch.room = beside == 0;
     if (!r.quiet) util::notify(i18n::tr(L.water ? "Teleported to %s (in the water)" : "Teleported to %s").c_str(), label.c_str());
     out.ok = true;
     out.water = L.water;
@@ -428,17 +515,64 @@ void tick(double now) {
     if (!g_watch.on || g_busy) return;
     if (now > g_watch.until || !usable(g_watch.e) || noclip::active() || freecam::active()) { g_watch.on = false; return; }
     const Vector3 p = game::coords(g_watch.e);
-    if (p.z >= g_watch.floor) return;
+    if (p.z >= g_watch.floor) {
+        // A thing can come in, or get solid, after you were let go: with you still at the spot, or up on top of it, the same look once more. Not a car: that can drive there.
+        if (!g_watch.room || now < g_watch.lookAt) return;
+        g_watch.lookAt = now + 0.5;
+        const float ground = g_watch.at.z - lift(g_watch.e);
+        Entity thing;
+        if (!(g_watch.e == game::me()) || std::hypot(p.x - g_watch.at.x, p.y - g_watch.at.y) > 1.5f || !thingAround(g_watch.at, ground, g_watch.e, &thing) || ENTITY::IS_ENTITY_A_VEHICLE(thing)) return;
+        Watch w = g_watch;
+        g_watch.on = false;
+        g_busy = true;
+        if (!jobs::post("Teleporting", [w, ground, gen = g_gen] {
+                if (gen != g_gen) { g_busy = false; return; }
+                Watch again = w;
+                again.room = false;
+                holdUntilLoaded(w.e, w.at, kExactMinMs, kExactMaxMs, nullptr, nullptr);
+                Vector3 s = game::vec(w.at.x, w.at.y, ground);
+                if (roomBeside(w.e, &s) == 1) {
+                    again.at = game::vec(s.x, s.y, s.z + lift(w.e));
+                    again.floor = s.z - 4.f;
+                    game::teleport(w.e, again.at);
+                }
+                release(w.e);
+                again.until = util::now() + kWatchSecs;
+                g_watch = again;
+                g_busy = false;
+            })) g_busy = false;
+        return;
+    }
+    // 0.15.1: being lower than where you were put isn't always sinking through the map: off the edge of a roof or a ramp, or
+    // down a steep slope, with nothing over you and the ground within 15 m, you're left alone; and a roof that doesn't hold
+    // you gives way, after one more try on top, to the street beside it.
+    const float aside = std::hypot(p.x - g_watch.at.x, p.y - g_watch.at.y);
+    float top = 0.f, under = 0.f;
+    if (aside > 0.5f && game::groundZ(p, &top) && top < p.z && top > g_watch.at.z - kEdgeDrop && top > kNotDeep) {
+        util::log("teleport: %s: at z %.1f, %.1f m aside, over ground at %.1f: off the edge, left alone", g_watch.label.c_str(), p.z, aside, top);
+        g_watch.floor = top - 4.f;
+        return;
+    }
+    const bool roof = g_watch.found && g_watch.rescues == 1 && groundUnder(p, &under) && under > kNotDeep;
     const Watch w = g_watch;
     g_watch.on = false;
     g_busy = true;
-    util::log("teleport: %s: sank to z %.1f (floor %.1f): %s", w.label.c_str(), p.z, w.floor, w.rescues < 2 ? "put back on top" : "going back");
+    util::log("teleport: %s: sank to z %.1f (floor %.1f), %.1f m aside: %s%s", w.label.c_str(), p.z, w.floor, aside,
+              w.rescues < 2 ? "put back on top" : "going back", roof ? " (a roof: is there a street beside it?)" : "");
     const uint32_t gen = g_gen;
-    const bool posted = jobs::post("Teleporting", [w, gen] {
+    const bool posted = jobs::post("Teleporting", [w, gen, roof] {
         if (gen != g_gen) { g_busy = false; return; }
         Watch again = w;
         if (w.rescues < 2) {
             holdUntilLoaded(w.e, w.at, 500, kExactMaxMs, nullptr, nullptr);
+            Vector3 s;
+            if (roof && streetBeside(w.e, w.at.x, w.at.y, w.at.z - lift(w.e), true, &s)) {
+                again.at = game::vec(s.x, s.y, s.z + lift(w.e));
+                again.floor = s.z - 4.f;
+                holdUntilLoaded(w.e, again.at, 500, kExactMaxMs, nullptr, nullptr);
+                util::log("teleport: %s: the street at (%.1f, %.1f, %.1f) instead", w.label.c_str(), s.x, s.y, s.z);
+                util::notify(i18n::tr("%s: the roof there doesn't hold you, so you're on the street beside it").c_str(), w.label.c_str());
+            }
             release(w.e);
             again.rescues = w.rescues + 1;
             again.until = util::now() + kWatchSecs;

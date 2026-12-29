@@ -12,7 +12,14 @@
 // are read through util::padState. 0.12.0: the game gets none of the pad while flying (pads::keepCameraPad), so your
 // frozen character no longer walks on the spot with the left stick, and the right stick turns the freecam itself.
 #include "kerosene.h"
+#include "../ported/ported_better_math.inl"
 
+namespace nocat::gearhint { void bar(const std::string& title, const std::vector<std::pair<std::string, std::string>>& v); }
+namespace nocat::ported_photo {
+bool camBefore(int cam, Vector3* pos, float* yaw, float* pitch, float* fov);
+void camAfter(int cam, const Vector3& pos, float yaw, float pitch, float fov, float dt);
+bool camPlaying();
+}
 namespace freecam {
 namespace {
 enum Mode { OFF, SCRIPTCAM, NOCLIP };
@@ -30,10 +37,7 @@ bool g_haveGpRot = false;
 player::State g_preGhost;
 const wchar_t* kStateFile = L"state.ini";
 
-float stick(SHORT v) {
-    float f = float(v) / 32767.f;
-    return std::fabs(f) < 0.18f ? 0.f : f;
-}
+Vector3 g_vel{};  // how fast it flies now (m/s)
 // A look stick (0.12.0): past the dead zone, rescaled to 0..1 and curved, so small moves aim finely.
 float lookStick(SHORT v) {
     const float f = std::clamp(float(v) / 32767.f, -1.f, 1.f), a = std::fabs(f);
@@ -109,6 +113,7 @@ void start() {
     g_yaw = toDeg(gr.z);
     g_pitch = toDeg(gr.x);
     g_haveGpRot = false;
+    g_vel = Vector3{};
     g_hashes.clear();
     util::Ini ini;
     ini.load(util::dataDir() + L"settings.ini");
@@ -172,8 +177,8 @@ void move(float dt) {
     }
     util::Pad pad;
     if (util::padState(&pad)) {
-        fwd += stick(pad.ly);
-        side += stick(pad.lx);
+        fwd += nocat::better::curvedStick(pad.ly);
+        side += nocat::better::curvedStick(pad.lx);
         up += float(pad.rightTrigger) / 255.f - float(pad.leftTrigger) / 255.f;
         if (g_ownRightStick) {  // turn faster the wider the view
             const float k = g_fov / 60.f;
@@ -184,19 +189,26 @@ void move(float dt) {
     fwd = std::max(-1.f, std::min(1.f, fwd));
     side = std::max(-1.f, std::min(1.f, side));
     up = std::max(-1.f, std::min(1.f, up));
-    float mult = (ui::keyDown(VK_SHIFT) ? 4.f : 1.f) * (ui::keyDown(VK_MENU) ? 0.25f : 1.f);
-    float v = 10.f * g_speed * mult * dt;
+    util::Pad held{};
+    const bool has = !ui::isOpen() && util::padState(&held);
+    float mult = (ui::keyDown(VK_SHIFT) || (has && (held.buttons & 0x0200)) ? 4.f : 1.f) * (ui::keyDown(VK_MENU) || (has && (held.buttons & 0x0100)) ? 0.25f : 1.f);  // RB, LB
+    float v = 10.f * g_speed * mult;
     const float k = 0.01745329252f;
     Vector3 f = game::vec(-std::sin(g_yaw * k) * std::cos(g_pitch * k), std::cos(g_yaw * k) * std::cos(g_pitch * k), std::sin(g_pitch * k));
     Vector3 r = game::vec(std::cos(g_yaw * k), std::sin(g_yaw * k), 0.f);
-    g_pos.x += (f.x * fwd + r.x * side) * v;
-    g_pos.y += (f.y * fwd + r.y * side) * v;
-    g_pos.z += (f.z * fwd + up) * v;
+    Vector3 wish = game::vec(f.x * fwd + r.x * side, f.y * fwd + r.y * side, f.z * fwd + up);
+    const float len = std::sqrt(wish.x * wish.x + wish.y * wish.y + wish.z * wish.z);
+    if (len > 1.f) v /= len;  // no faster on the diagonal
+    dt = std::clamp(dt, 0.f, 0.1f);
+    g_pos.x += nocat::better::glide(&g_vel.x, wish.x * v, 12.f, dt);
+    g_pos.y += nocat::better::glide(&g_vel.y, wish.y * v, 12.f, dt);
+    g_pos.z += nocat::better::glide(&g_vel.z, wish.z * v, 12.f, dt);
 }
 }  // namespace
 
 bool active() { return g_mode != OFF; }
 bool ghostOn() { return g_ghost; }
+bool ghostTurnedIgnoreOn() { return g_ghost && !g_preGhost.everyoneIgnore; }
 bool position(Vector3* out) {
     if (g_mode == OFF) return false;
     *out = g_mode == NOCLIP ? game::coords(game::me()) : g_pos;
@@ -290,7 +302,9 @@ void tick(double now, float dt) {
     move(dt);
 
     if (g_mode == SCRIPTCAM) {
+        if (nocat::ported_photo::camBefore(g_cam, &g_pos, &g_yaw, &g_pitch, &g_fov)) g_vel = Vector3{};  // a track has it: no push left over at its end
         applyCam();
+        if (g_cam >= 0) nocat::ported_photo::camAfter(g_cam, g_pos, g_yaw, g_pitch, g_fov, dt);
         STREAMING::SET_FOCUS_POS_AND_VEL(g_pos, game::vec(0, 0, 0));  // stream the world around the camera
         if (!g_verified && now >= g_verifyAt) {
             Vector3 rc = CAM::GET_FINAL_RENDERED_CAM_COORD();
@@ -321,13 +335,14 @@ void tick(double now, float dt) {
 }
 
 void drawHud() {
-    if (g_mode == OFF || ui::hidden() || ui::isOpen()) return;
-    std::string s = util::fmt("FREECAM %s   speed %.1fx   FOV %.0f   |   WASD move  Space/Ctrl up/down  Shift fast  Z/X zoom  %s exit ghost",
-                              g_mode == NOCLIP ? i18n::tr("(no-clip)").c_str() : "", g_speed, g_fov, ui::keyName(ui::hotkey(ui::Hotkey::Ghost)).c_str());
-    float w = float(util::utf8Len(s)) * 0.0125f * 0.56f / ui::winAspect() + ui::PX(24);
-    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(24), 0x0A0713B0);
-    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(2), ui::accent());
-    ui::text(s, 0.5f, 0.955f + ui::PY(13), 0.0125f, 0xE9E4F5FF, 1);
+    if (g_mode == OFF || ui::hidden() || ui::isOpen() || nocat::ported_photo::camPlaying()) return;
+    util::Pad p{};
+    const std::string title = util::fmt("Freecam %.1fx", g_speed);
+    if (util::padState(&p) && ui::padHints()) {
+        static const char* const k[3][4] = {{"LEFT STICK", "RT / LT", "RB", "LB"}, {"LEFT STICK", "R2 / L2", "R1", "L1"}, {"LEFT STICK", "ZR / ZL", "R", "L"}};
+        const auto& n = k[std::max(0, std::min(2, util::padFamily()))];
+        nocat::gearhint::bar(title, {{n[0], "Fly"}, {n[1], "Up, down"}, {std::string(n[2]) + " / " + n[3], "Speed"}});
+    } else nocat::gearhint::bar(title, {{"W A S D", "Fly"}, {"SPACE / CTRL", "Up, down"}, {"SHIFT", "Speed"}, {ui::keyName(ui::hotkey(ui::Hotkey::Ghost)), "Exit"}});
 }
 
 }  // namespace freecam

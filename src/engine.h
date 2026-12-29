@@ -151,6 +151,7 @@ bool isFleeing(Handle p);
 bool inCombatWith(Handle p, Handle target);
 bool isDown(Handle p);                              // dead or out of a fight (this build's rules: builds/)
 Handle vehicleUsing(Handle p);                      // in it, or getting in or out
+bool isOfficer(Handle p);                           // police: in their group, and flagged as police
 bool isKilled(Handle p);                            // dead as this build leaves them: flagged dead, or at or below down health
 bool inAnyVehicle(Handle p);                        // sitting in one now (IS_PED_IN_ANY_VEHICLE, as Freeze World uses it)
 
@@ -226,6 +227,7 @@ bool attach(int& blip, Handle e);                   // make it follow e (tested)
 void setIcon(int blip, uint32_t icon);              // the icon drawn (tested); 0 is ignored
 bool setScale(int blip, float scale);               // 1 = the style's size (not yet tested)
 bool addModifier(int blip, uint32_t modifier);      // pulse, hidden ... (not yet tested)
+bool removeModifier(int blip, uint32_t modifier);
 void setPriority(int blip, int priority);           // draw order on the map, higher on top (queued by the game; any int)
 bool moveTo(int blip, Vec3 at);                     // SET_BLIP_COORDS (tested): for blips that aren't pinned
 bool exists(int blip);

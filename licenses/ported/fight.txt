@@ -1,0 +1,95 @@
+Where the features in ported_fight.cpp, its ported_fight_*.inl files and the changes in src/ come from. All were copied and changed to fit this menu.
+
+====================================================================================================
+Project: Kerosene
+Author:  maqrashi (pull requests); ACDevkit and the Kerosene contributors
+URL:     https://github.com/ACDevkit/Kerosene
+
+Hit Markers, Bullet Tracers
+    pull request #500, commit 19bd5212b720929bffcca6b3f3da9dbdfc4ed890
+Teleport to Objective, Objective Marker
+    pull request #527, commit a6517454350d98ed9123d9725380eb713c83b7a7
+Damage Types, Damage You Take, No Fall Damage
+    pull request #509, commit 25ba0c8603f52faa00b06fe4735916211cf4cc70
+Unflinchable, No Melee Knockout, Never Lose Hat, Stealth Stance
+    pull request #511, commit 19342002e83b10caffbec6a5e2903c2ba4829a4d
+Your Melee Damage, Explosive Melee
+    pull request #498, commit cdd613addfc7420e6de723b4c23ee7ed2598afc3
+Go to Partner, Partner Can't Die
+    pull request #510, commit a33a3b70c1735ae4a8c4737c9ae7c9be496fd4be
+Focus When Aiming
+    pull request #513, commit 1f1ced3607f495eb89e1520395b215b82b32e02f
+Hide Carried Guns, No Auto-Holster
+    pull request #499, commit acc1d0a1504f3caffadf6b262ce0b236d6d12fb6
+Hold to Keep Firing, Fast Reloads
+    pull request #497, commit bde83fd358fa43c605183d417594df70d141ffc6
+No Speed Limit
+    pull request #480, commit 0738e67e02d8d72eb6aa8d9841babcf56a4d0cc1
+Who Can See You, Eyes Over People
+    pull request #508, commit 7f5058cbdf988111ab9f61e54cfa7e9ab2ac1e7a
+Eject Nearby Drivers, Restrain Nearest, Free Restrained, People's Walk Speed
+    pull request #516, commit f6a12acf90d3c8572c7baf1dbc95fdb8e789d409
+Max Wanted Level, Max Stars
+    pull request #515, commit d86437749600a681c828758cdd8d2afef24152ed
+Police Delay
+    pull request #518, commit 4051e6703bd9b08fbee8f8d711f1854cf33f1cb1
+Extinguish Nearby Fires, Freeze Map Fog
+    pull request #526, commit 711b38d45b1db2692ec207e7c041818ae45db176
+Clear Waypoint
+    pull request #521, commit 2905a424cd9424f1aacb2f9c905e7362819de631
+Speedometer Size and Opacity
+    pull request #487, commit b9c0b57d7779eb77eae1e1b9ddde02a3f6858486
+Take Screenshot
+    src/shots.cpp, commit b811081
+
+MIT License
+
+Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====================================================================================================
+Which of the game's flags, numbers and steps these use: Teleport to Objective, Damage Types, Unflinchable, No Melee Knockout, Never Lose Hat,
+Stealth Stance, Explosive Melee, No Auto-Holster, Fast Reloads, Restrain Nearest, Police Delay, Extinguish Nearby Fires
+Project: menyoo-dx12 4.3.1
+Author:  joeplenty
+URL:     https://github.com/joeplenty/menyoo-dx12
+Commit:  1590bf0d28b115b13d28248074e4411a63e4dec0 (licence read there; the pull requests above name release 4.3.1)
+
+MIT License
+
+Copyright (c) 2026 joeplenty
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

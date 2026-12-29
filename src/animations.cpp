@@ -60,12 +60,22 @@ void play(uint32_t h, const std::string& name) {
     for (const Ped& p : targets()) playOn(p, h);
 }
 
-void stop() {
+void end(const Ped& p, bool atOnce) {
+    if (!atOnce) {
+        TASK::CLEAR_PED_TASKS(p, TRUE, FALSE);
+        return;
+    }
+    // No way out of it played. In a vehicle only what the upper body does: the first call would take them out of the seat.
+    if (ENTITY::IS_ENTITY_DEAD(p) & 0xFF) return;
+    if (!(PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) & 0xFF)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(p, FALSE, FALSE);
+    if (game::nativeOk(0x06DF28F8E8931309ull)) TASK::CLEAR_PED_SECONDARY_TASK(p);
+}
+void stop(bool atOnce = false) {
     Ped me = game::me();
-    if (g_target == 0) TASK::CLEAR_PED_TASKS(me, TRUE, FALSE);
+    if (g_target == 0) end(me, atOnce);
     else
         for (const Ped& p : game::nearbyPeds(25.f, 32))
-            if (p != me) TASK::CLEAR_PED_TASKS(p, TRUE, FALSE);
+            if (p != me) end(p, atOnce);
 }
 
 // 0.12.1: a search matches the name and group as the menu shows them too, not only the English (in Polish, Chinese
@@ -139,6 +149,7 @@ int buildMenu() {
 
     ui::get(id).rebuild = [](ui::Menu& m) {
         m.action("Stop Animation", "End the current animation (on whoever \"Play On\" points at).", [] { stop(); });
+        m.action("Stop Animation (Instant)", "Ends the current animation at once (on whoever \"Play On\" points at).", [] { stop(true); });
         m.list("Play On", &g_target, kTargets, "Who plays the animation you pick.");
         m.list("Method", &g_method, kMethods, "In place plays where they stand; At Your Position anchors the scenario there.");
         m.toggle("Enter Animation", &g_enter, "Play the scenario's intro (sitting down, lighting up...) instead of snapping into it.");

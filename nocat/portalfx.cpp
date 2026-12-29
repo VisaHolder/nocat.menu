@@ -112,5 +112,11 @@ void off() {
     hide(0);
     hide(1);
 }
+bool door(int which, Vector3* at, Vector3* right, Vector3* up, float* radius) {  // powershare.cpp: the ones you made, 0 to 3
+    if (!valid(which) || which > 3 || !g_portal[which].on) return false;
+    const Portal& p = g_portal[which];
+    *at = p.at; *right = p.right; *up = p.up; *radius = p.radius;
+    return true;
+}
 int alive(int which) { return valid(which) ? int(lives(g_portal[which].ring)) + int(lives(g_portal[which].vortex)) : 0; }
 }  // namespace nocat::portalfx

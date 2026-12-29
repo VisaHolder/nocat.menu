@@ -14,6 +14,7 @@ namespace nocat::extrasm { bool byRoad(); }  // extras_more.cpp
 namespace nocat::portalfx { bool show(int which, const Vector3& at, float heading, float size); void hide(int which); void tick(double now); void off(); }  // portalfx.cpp
 namespace nocat::portalgun { bool* on(); bool* any(); void changed(); void clear(); void tick(double now); void off(); }  // portalgun.cpp
 namespace nocat::malibu { void enter(); void leave(); void door(); void tick(double now); void off(); bool inside(); }  // malibu.cpp
+namespace nocat::modes { int padChords(); }  // the buttons the running game mode uses with LB held
 namespace nocat::extrasu {
 int buildReplayMenu();
 int buildRoadMenu();
@@ -319,7 +320,7 @@ const char* const kSpeeds[] = {"Quarter", "Half", "Normal"};
 const float kSpeedOf[] = {0.25f, 0.5f, 1.f};
 bool rewindKeyDown() {
     if (!g_rewindKey || ui::isOpen() || ui::textInputActive() || ui::capturingKey()) return false;
-    if (g_rewindKey == 6) return ui::padComboHeld(0x0100 | 0x0002);  // XInput's LB and d-pad down
+    if (g_rewindKey == 6) return !(nocat::modes::padChords() & 2) && ui::padComboHeld(0x0100 | 0x0002);  // XInput's LB and d-pad down
     return ui::keyDown(kRewindVk[std::clamp(g_rewindKey, 0, 6)]);
 }
 void rewind(bool held) {
@@ -649,7 +650,7 @@ bool roadBehind(float back, Vector3* out, float* heading) {
     const Vector3 want = game::offset(e, 0.f, -back, 0.f), c = game::coords(e);
     if (!yes(PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(want, reinterpret_cast<Any>(pos), reinterpret_cast<Any>(h), 1, 3.0f, FALSE))) return false;
     const Vector3 n = vec(pos[0], pos[1], pos[2]);
-    if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z) || game::dist(n, want) > 120.f || game::dist(n, c) < 12.f) return false;
+    if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z) || game::dist(n, want) > 30.f || game::dist(n, c) < 12.f) return false;
     for (const Vehicle& v : carsNear(160.f, 64)) if (game::dist(game::coords(v), n) < 6.f) return false;  // taken
     *out = vec(n.x, n.y, n.z + 0.6f);
     *heading = headingTo(n, c);
@@ -725,7 +726,7 @@ void convoyCall() {
         for (int i = 0; i < n && ask == g_convoyAsk; ++i) {
             Vector3 p;
             float h = 0;
-            place(i, 25.f, &p, &h);
+            place(i, 15.f, &p, &h);
             Crew c;
             const bool ok = game::loadModel(key, 6000) && game::createVehicle(key, p, h, &c.v) && game::exists(c.v);
             game::releaseModel(key);
@@ -775,16 +776,24 @@ bool escort(Crew& c, size_t i, const Entity& lead, const Entity& next, bool ridi
         c.after = who;
         c.still = now;
     }
-    if (d < 180.f || c.apart == 0) c.apart = now;
-    else if (now - c.apart > 3.0) {  // left far behind: back on the road behind you
+    // Their own cars can't keep up with a tuned one: more power the further back they are, and a push along the road they're already on.
+    const float yours = ENTITY::GET_ENTITY_SPEED(lead), slot = 14.f + 11.f * float(i);  // (The game adds the value to 1: 0 is stock.)
+    if (riding && d > slot) {
+        VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE(c.v, std::min(5.f, .5f + d / 25.f));
+        const float ha = game::heading(c.v), hb = game::heading(lead), same = std::cos(ha - hb);
+        if (same > 0.85f && speed > 3.f && d > slot + 8.f && speed < yours + 7.f) VEHICLE::SET_VEHICLE_FORWARD_SPEED(c.v, std::min(speed + 2.2f, yours + 7.f), FALSE);
+    } else VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE(c.v, 0.f);
+    const float lost = yours > 12.f ? 75.f + 10.f * float(i) : 130.f;
+    if (d < lost || c.apart == 0) c.apart = now;
+    else if (now - c.apart > 1.5) {  // left far behind: back on the road behind you
         Vector3 p;
         float h = 0;
         c.apart = now;
-        if (roadBehind(60.f + 12.f * float(i), &p, &h)) {
+        if (roadBehind(yours > 12.f ? 34.f + 11.f * float(i) : 45.f + 11.f * float(i), &p, &h)) {
             game::teleport(c.v, p);
             ENTITY::SET_ENTITY_HEADING(c.v, h);
             VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(c.v, FALSE, 0, FALSE);
-            VEHICLE::SET_VEHICLE_FORWARD_SPEED(c.v, std::min(25.f, ENTITY::GET_ENTITY_SPEED(lead)), FALSE);
+            VEHICLE::SET_VEHICLE_FORWARD_SPEED(c.v, std::min(55.f, yours + 3.f), FALSE);
             c.how = -1;
         }
     }
@@ -1422,6 +1431,7 @@ std::string crewNow(const std::vector<Crew>& l) {
     return util::fmt("%d cars there, %d with their driver, nearest %.0f m, fastest %.1f m/s", cars, drivers, nearest, fastest);
 }
 }  // namespace
+void eachPresetRow(const std::function<void(std::string& page, std::string& key, int& nth)>& fn) { for (Preset& p : g_presets) for (Row& r : p.rows) fn(r.page, r.key, r.nth); }  // ported/ported_tidy.cpp
 
 int buildReplayMenu() {
     const int id = ui::create("Replay & Ghost");

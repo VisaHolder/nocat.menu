@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+namespace nocat::extrasn2 { bool flyingUfo(); }
 namespace vsaved {
 namespace {
 constexpr int kStartSlots = 10, kMaxSlots = 200;
@@ -145,6 +146,7 @@ bool write(int slot, const Saved& s) {
 void saveInto(int slot, bool askName) {
     const Vehicle v = game::vehicle();
     if (!game::exists(v)) return util::notify("Get in the vehicle you want to save first");
+    if (nocat::extrasn2::flyingUfo()) return util::notify("The UFO can't be saved");
     if (slot <= 0) {
         for (int i = 1, most = slots(); i <= most && slot <= 0; ++i)
             if (read(i).empty()) slot = i;
@@ -324,4 +326,50 @@ int buildMenu() {
     return g_page;
 }
 
+}  // namespace vsaved
+
+namespace nocat { extern bool g_spinCars; }
+#include "../nocat/mygarage.inl"
+namespace vsaved {
+static std::set<std::string> g_everOwned;  // of both characters; kept in owned_models.ini, as only the one you play can be read
+bool nocatOwnModel(uint64_t key) {  // one of the same model counts as yours: rather one too many
+    if (g_everOwned.empty()) return false;
+    const models::Model* m = models::find(models::VEHICLES, key);
+    return !m || g_everOwned.count(util::lower(m->name)) != 0;
+}
+bool nocatYours(const Vehicle& v, double age) {  // age: how old the list of your registered cars may be, in seconds
+    if (!game::exists(v)) return false;
+    if (slotOfCar(v) || (g_last.v.valid() && v == g_last.v)) return true;
+    static double s_at = -1e9;
+    const double now = util::now();
+    if (now - s_at > age || now < s_at) {
+        const int inv = INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(game::me());
+        if (inv == 0 || inv == -1) return true;  // the list can't be read now: nobody knows, so it's yours
+        s_at = now;
+        scanReal();  // fills g_owned; the garage page's own list stays as it is
+        static bool s_read = false;
+        const std::wstring file = util::dataDir() + L"owned_models.ini";
+        if (!s_read) {
+            s_read = true;
+            util::Ini f;
+            if (f.load(file)) for (const std::string& m : util::split(f.get("models"), ',')) if (!m.empty()) g_everOwned.insert(m);
+        }
+        const size_t had = g_everOwned.size();
+        g_everOwned.insert(g_owned.begin(), g_owned.end());
+        if (g_everOwned.size() != had) {
+            std::string all;
+            for (const std::string& m : g_everOwned) all += (all.empty() ? "" : ",") + m;
+            util::Ini f;
+            f.set("models", all);
+            f.saveSoon(file, "# models Jason or Lucia own: Ride Swap, Midas Touch and Speed Bomb leave them alone");
+        }
+    }
+    return nocatOwnModel(game::modelOf(v));  // also one this menu made: it may be registered since
+}
+}  // namespace vsaved
+#include "../nocat/carphoto.inl"
+
+namespace vsaved {
+std::string nocatNote(const Vehicle& v) { Saved s; std::string why; return game::exists(v) && capture(v, &s, &why) ? encode(s) : std::string(); }
+void nocatFit(const Vehicle& v, const std::string& note) { if (game::exists(v) && !note.empty()) restore(v, decode(note)); }  // worker fiber
 }  // namespace vsaved

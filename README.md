@@ -11,11 +11,7 @@
   <a href="#keys">Keys</a>
 </p>
 
-<p align="center">
-  <img src="docs/pics/menu.png" alt="The menu in the game" width="100%">
-</p>
-
-Works with game build **1.0.2.1** (Xbox Series) and [ViceHook](https://github.com/0x000NULL/vicehook). Tested on VODKA 0.8.1.
+Works with game build **1.0.2.1** (Xbox Series) and [ViceHook](https://github.com/0x000NULL/vicehook). Tested with ViceHook 0.32.0.
 Story mode only.
 
 ## Install
@@ -24,7 +20,9 @@ Story mode only.
 2. Download the zip from [Releases](https://github.com/VisaHolder/nocat.menu/releases/latest).
 3. Copy its `mods` folder over the one that has `ViceHook.dll` in it.
 4. If `Kerosene.asi` is in there, take it out. Don't run both.
-5. Back up your saves and start the game. Press **F4**.
+5. Back up your saves and start the game. Press **F4**, or hold **RB** (R1) and press **D-pad up**.
+
+Updating from 0.3: copy the whole `mods` folder over the old one again, not only `nocat.asi`. The new look needs the new files in `nocat`. Your settings stay.
 
 To remove it, delete `nocat.asi` and the `nocat` folder.
 
@@ -32,11 +30,26 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 
 | | Keyboard | Controller |
 |---|---|---|
-| Open, close | F4 or P | RB + D-pad up |
+| Open, close | F4 or P | Hold RB (R1), press D-pad up |
 | Move, change a value | Arrows | D-pad |
-| Select | Enter | A |
-| Back | Backspace | B |
+| Select | Enter | A (Cross) |
+| Back | Backspace | B (Circle) |
 | Search everything | / | Search All |
+
+## New in 0.4
+
+- **New look:** one flat panel with new icons, and the button pictures of the controller you use
+- **Fun page:** powers, guns, crazy cars, disasters, riots, game modes and pets in one place
+- **Quality of Life page:** load where you saved, a faster start, staying clean, easy looting, the minimap, controller rumble
+- **Zombie World:** the world loads again, dark, foggy and full of the dead, until you end it. You end up back where you were
+- **Zombie City:** an empty city far out over the sea that the game keeps for itself. Go there from Fun
+- **Heat page:** Clear Heat, and choose whether the police remember your clothes, your looks and your vehicle
+- **Controllers:** Xbox, PlayStation and Switch, also pads of other makes and Joy-Cons, with their own button names in the texts
+- **Flying Car and UFO:** both fly with the left stick, and there is a metal UFO
+- **Fights:** people in Street War, Riot Mode and Zombie Brawl are real enemies and fight back
+- **Cars:** Stance and Extreme Stance, Drifting, Engine Swap, Weight, Gear Length and a Dyno
+
+Everything that changed is in the [changelog](CHANGELOG.md).
 
 ## Features
 
@@ -45,7 +58,9 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 - **Portal Gun:** the game's own secret portal, one blue and one purple. Floors, walls and ceilings, and you keep your speed
 - **Unlock Everything:** all 513 trading cards, treasures, guns, clothes, skills, the map and the collection, at once or one by one
 - **Car Prompts:** walk up to a car and unlock it, flip it over or take its tracker off with one key
-- **Fly a UFO:** the alien ship from the game's own mission, with flashing lights and a beam that lifts cars and people
+- **Fly a UFO:** the alien ship from the game's own mission or a metal saucer, with flashing lights and a beam that lifts cars and people
+- **Zombie World:** a dead city in thick fog, with hardly a lamp on. Zombies shuffle about and come for you once they see or hear you, now and then a horde passes, and a survivor may join you. The whole menu still works. Missions, events and saves wait until you end it
+- **Zombie City:** the city from the game's own zombie arcade game, at night and in the fog. Arrive in the streets, in a garage or on a roof, alone or with Zombie World on
 - **Easter Eggs:** teleports to over 150 secrets, with a hint and the chapter you need
 - **Malibu Club:** walk into the hidden 2002 club without doing the puzzle
 - **Replay & Ghost:** rewind, replay your last seconds, race your own best lap
@@ -53,13 +68,12 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 - **Radio on foot:** the game's stations through earbuds, with the car's controls
 - **Neons:** real underglow and wheel lights in any colour, RGB, disco and police modes
 
-<p align="center"><img src="docs/pics/unlock.png" alt="Unlock Everything" width="100%"></p>
 <p align="center"><img src="docs/pics/ufo.png" alt="The UFO by night, from below" width="80%"></p>
 <p align="center"><img src="docs/pics/portal-gun.png" alt="Two portals from the Portal Gun" width="80%"></p>
 
 ### Player
 God mode, never wanted, heat, health and armour, run speed, super jump, noclip, first person, cash and BuckMe, training
-levels, invisibility, jetpack, grapple, ragdoll, sprint indoors, 1,424 animations
+levels, invisibility, grapple, super strength, an ambulance when you die, 1,424 animations
 
 ### Wardrobe and models
 6,311 pieces for Jason and Lucia, 10,001 NPC pieces, makeup, hair, tattoos, piercings, outfits, 2,540 people and animals
@@ -67,35 +81,39 @@ to play as, wear anyone's look
 
 ### Weapons
 130 weapons and 130 unique variants, every part, finish and camo, loadouts, unlimited ammo with or without reloading,
-no recoil, no spread, explosive, teleport, delete, heal and nuke guns
+no recoil, no spread, explosive rounds, rapid fire, fast reloads, real wounds, knocking out instead of killing
 
 ### Vehicle
-Mod shop with every part, paint, wheels, 200 saved cars, repair, performance, auto drive, flying car, drift, nitrous,
+Mod Shop that shows each part on your car as you scroll, My Garage with your saved cars turning in 3D (without window stickers), stance (height, camber, track width, rims),
+air suspension, engine swaps, weight, gear length, dyno, custom horn, repair, performance, auto drive, drift power and score, nitrous,
 jump, sirens, turn signals that follow the GPS, radio volume, manual gearbox with its buttons on screen (keyboard and controller), launch control, traction and stability control, exhaust pops and flames, tachometer
 
 ### Spawner
-327 vehicles, 2,540 people, squads of bodyguards with orders, a SWAT helicopter, a chauffeur, 1,627 items, anything by name or hash
+327 vehicles, trains, 2,540 people, squads of bodyguards with orders, a SWAT helicopter, a chauffeur, 1,627 items, anything by name or hash
 
 ### Teleport
 Waypoint, undo, 1,414 named places, 1,800 collectables with the nearest one you still need, saved places, coordinates, easter eggs
 
 ### World
-Time, every weather type, snow, traffic and crowds, gravity, riots, city lights, waves, reveal map, no restricted areas
+Time, every weather type, snow that lies on the ground, stopped time, traffic and crowds, city look, waves, reveal map, no restricted areas
 
-### Chaos and fun
-Hulk, chaos mode, pets, tsunami, flamethrower, lightning gun, abduction beam, tornado, black hole, meteor shower, earthquake, zombies, survival waves, street war, air strike, car rain, gravity gun,
-police chases, convoys, ramps and stunts
+### Fun
+Powers, Hulk, jetpack, drone, chaos mode, pets, tsunami, flamethrower, lightning gun, abduction beam, tornado, black hole, meteor shower, earthquake, zombies, survival waves, street war, air strike, car rain, gravity gun, crazy cars, races, demolition derby,
+rolling ball, fist fights, beach landing, police chases, convoys, ramps and stunts
 
 <p align="center"><img src="docs/pics/fun.png" alt="Flamethrower, lightning gun, abduction beam and SWAT helicopter" width="100%"></p>
 
+### Quality of Life
+Load where you saved, faster start, no AFK camera, controller rumble, hidden weapons, looting, fishing, music that keeps playing
+
 ### Visuals and camera
-Night vision, over 90 screen effects, ESP for people, skeletons, cars and loot, crosshair, info panel, field of view, free camera, clean recording, slow motion, no AFK camera
+Night vision, over 90 screen effects, ESP for people, skeletons, cars and loot, crosshair, info panel, route arrows, turn-by-turn directions, field of view, photo looks and poses, camera tracks, free camera, clean recording, slow motion, no AFK camera
 
 ### Builder
 Place, turn and attach objects, cars and people from a free camera. 4,800 objects
 
 ### Menu
-Two styles (list or phone), four colours, search, favourites, key bindings, presets, nine languages, keyboard and controller
+Four colours, left or right side, any size, search, favourites, key bindings, presets, eleven languages, keyboard, and Xbox, PlayStation and Switch controllers
 
 ## Build
 
@@ -105,7 +123,7 @@ Windows and g++ from [MSYS2](https://www.msys2.org):
 pacman -S mingw-w64-x86_64-gcc
 ```
 
-Then run `build.bat`. The result is in `build/release`.
+Then run `build.bat`, or `sh build.sh` in the MSYS2 MinGW64 terminal. The result is in `build/release`.
 
 ## Good to know
 
@@ -120,11 +138,14 @@ Then run `build.bat`. The result is in `build/release`.
 most of this stands on · [ViceHook](https://github.com/0x000NULL/vicehook) by Ethan Aldrich (MIT) ·
 [VISE](https://github.com/letilav0/VISE) by letilav0, [Riptide](https://github.com/Dev-gu/Riptide) by Dev-gu,
 [gta6-fov-wheel](https://github.com/ChuangHoward902/gta6-fov-wheel) by ChuangHoward902, [Octane](https://github.com/Nihtmaere/Octane) by Nihtmaere,
-[gta6-vise-mods](https://github.com/LoronsoDev/gta6-vise-mods) by LoronsoDev, [CompletionistVI](https://github.com/bigFloofster/completionistVI) by bigFloofster and [Buzzacaro Menu](https://github.com/Buzzacar0/loucuras) by Buzzacar0 (MIT) · GTA VI NativeDB from
+[gta6-vise-mods](https://github.com/LoronsoDev/gta6-vise-mods) by LoronsoDev, [CompletionistVI](https://github.com/bigFloofster/completionistVI) by bigFloofster and [Buzzacaro Menu](https://github.com/Buzzacar0/loucuras) by Buzzacar0 (MIT) ·
+and the authors of more than 100 other open mods whose features are in here, each with its licence in [licenses/ported](licenses/ported) · GTA VI NativeDB from
 [ScriptHook VI](https://github.com/modpapi/scripthook-vi) (CC BY 4.0) · places by [gtadb.org](https://map.gtadb.org) (CC BY 4.0) ·
 easter egg places looked up on [Leonidapedia](https://leonidapedia.wiki), gta.wiki and Dexerto · Body Shape research by KLVS, Z-ROX and
 [Modmee](https://github.com/Modmee/modmee-character-editor) · [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs) and
-[silicon-rans](https://github.com/microsoft/silicon-rans) (MIT) · logo set in Yellowtail by Astigmatic (Apache 2.0) ·
+[silicon-rans](https://github.com/microsoft/silicon-rans) (MIT) · car preview built on VICERPF, [miniz](https://github.com/richgel999/miniz),
+[cgltf](https://github.com/jkuhlmann/cgltf) and [stb_image](https://github.com/nothings/stb) · menu font [Inter](https://github.com/rsms/inter) (OFL 1.1) ·
+button pictures by [Kenney](https://kenney.nl) (CC0) · icons from Google's Material Symbols (Apache 2.0) · logo set in Yellowtail by Astigmatic (Apache 2.0) ·
 ideas from worldsmith by worldsmithh. Details: [licenses](licenses).
 
 ## License

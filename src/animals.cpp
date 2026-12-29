@@ -143,7 +143,8 @@ bool moving() {
         for (int k : {'W', 'A', 'S', 'D'})
             if (ui::keyDown(k)) return true;
     util::Pad pad;
-    return util::padState(&pad) && (std::abs(int(pad.lx)) > 8000 || std::abs(int(pad.ly)) > 8000);
+    // 0.14.5 (#341): padFollow, so with pad_input=0 Kerosene still lets go while you walk the animal on the pad
+    return util::padFollow(&pad) && (std::abs(int(pad.lx)) > 8000 || std::abs(int(pad.ly)) > 8000);
 }
 uint32_t weaponOf(const std::string& n) {
     if (has(n, "alligator") || has(n, "crocodile") || has(n, "caiman")) return util::joaat("weapon_alligator");
@@ -469,7 +470,7 @@ bool on() { loadPrefs(); return g_on; }
 void rows(ui::Menu& m) {
     loadPrefs();
     m.toggle(i18n::tr("Animal Controls"), &g_on,
-             i18n::tr("As an animal: R / B attacks, Space / A jumps or takes off, E / X barks or growls. Flying: W "
+             i18n::tr("As an animal: R or {B} attacks, Space or {A} jumps or takes off, E or {X} barks or growls. Flying: W "
                       "forward, Space / Ctrl or the triggers climb and dive, Shift for speed."),
              [] { savePrefs(); })
         .saveAs("Animal Controls")
@@ -478,22 +479,22 @@ void rows(ui::Menu& m) {
             if (!controlling()) return i18n::tr("not an animal");
             return g_label + (g_bird ? " (" + i18n::tr("flies") + ")" : g_water ? " (" + i18n::tr("swims") + ")" : "");
         })
-        .action(i18n::tr("Attack"), i18n::tr("Lunge at the ped in front of you and bite, claw or ram it (R / pad B)."), [] {
+        .action(i18n::tr("Attack"), i18n::tr("Lunge at the ped in front of you and bite, claw or ram it (R, on a pad {B})."), [] {
             if (!controlling()) return util::notify(i18n::tr("Become an animal in Model Changer first").c_str());
             attack();
         })
         .exp()
-        .action(i18n::tr("Jump"), i18n::tr("Jump, or hop for an animal that has no jump of its own (Space / pad A). A bird takes off."), [] {
+        .action(i18n::tr("Jump"), i18n::tr("Jump, or hop for an animal that has no jump of its own (Space, on a pad {A}). A bird takes off."), [] {
             if (!controlling()) return util::notify(i18n::tr("Become an animal in Model Changer first").c_str());
             jump();
         })
         .exp()
-        .action(i18n::tr("Call"), i18n::tr("Bark, growl, hiss or cry at the nearest ped (E / pad X)."), [] {
+        .action(i18n::tr("Call"), i18n::tr("Bark, growl, hiss or cry at the nearest ped (E, on a pad {X})."), [] {
             if (!controlling()) return util::notify(i18n::tr("Become an animal in Model Changer first").c_str());
             sound();
         })
         .exp()
-        .action(i18n::tr("Take Off / Land"), i18n::tr("Birds: into the air, or back down to the ground (Space / pad A; X / pad B lands)."), [] {
+        .action(i18n::tr("Take Off / Land"), i18n::tr("Birds: into the air, or back down to the ground (Space, on a pad {A}; X, on a pad {B} lands)."), [] {
             if (!controlling()) return util::notify(i18n::tr("Become an animal in Model Changer first").c_str());
             takeOff();
         })

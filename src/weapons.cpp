@@ -34,6 +34,9 @@
 // Translations (0.10.0): weapon and category names in the selected language, by xuanwoa (github.com/xuanwoa, pull
 // request #15).
 #include "kerosene.h"
+namespace nocat::ported_people { std::vector<std::string> explosionNames(); void explosionPicked(); }
+#include "saved_lines.h"
+namespace nocat::ported_zworld { bool unarmed(const Entity& e); }  // Zombie World
 namespace nocat::portalgun { bool holding(); }  // portalgun.cpp
 
 #include "weapons_catalog.inc"
@@ -132,6 +135,13 @@ const CatVariant* findVariant(uint32_t mod) {
     return nullptr;
 }
 std::string giveVariant(const Ped& p, const CatVariant& v);  // below, with the Give Weapons pages
+}  // namespace
+// 0.14.2 (afkarxyz's #151): a unique variant has no inventory picture of its own; its card shows its gun's.
+uint32_t variantPictureBase(uint32_t mod) {
+    const CatVariant* v = findVariant(mod);
+    return v ? v->base : 0;
+}
+namespace {
 
 void fillAmmo(const Ped& p, uint32_t w) {
     ::ammo::topUp(p, w);  // 0.12.1: a gun Remove All Ammo emptied takes no SET_PED_AMMO_BY_TYPE: its record (ammo.cpp)
@@ -182,19 +192,59 @@ bool giveOne(const Ped& p, uint32_t w, Fit fit, std::string* why) {
 // with the Item Spawner).
 using namespace inv;
 
+// Ghost records (0.14.1, issue #338 by Paradox101, on larp-more-better): Lucia's weapon locker held a record each of the
+// Sticky Bomb, Molotov and Flashbang that wasn't on her (_INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID 1,
+// IS_PED_CARRYING_WEAPON and HAS_PED_GOT_WEAPON false). A give saw the record and added nothing, so Give Weapon, a
+// loadout and Spawn by Hash all ended "not carried" (after a misleading "no room"). How they got there isn't known.
+// Removing such a record by its GUID (_REMOVE_WEAPON_FROM_PED_BY_GUID with reason 0x8F86DE4F, the game's own remove
+// transaction: research/weapons/NOTES.md) let the next give work (checked in game by the reporter). Only after a give
+// failed, and only a record in the weapon locker of a weapon that's neither carried nor "got": a give that works never
+// removes anything. How many were removed.
+constexpr uint32_t kWeaponLocker = 0x7A2BBA25u;   // the weapon locker under a character node (item)
+constexpr uint32_t kRemoveReason = 0x8F86DE4Fu;   // the reason the game's own removes pass
+int clearGhosts(const Ped& p, uint32_t w) {
+    if (carried(p, w) || WEAPON::HAS_PED_GOT_WEAPON(p, w, 0, FALSE)) return 0;
+    const int inv = INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(p);
+    if (inv == 0 || inv == -1 || INVENTORY::_INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID(inv, w, FALSE) <= 0) return 0;
+    int removed = 0;
+    for (int n = 0; n < 4; ++n) {  // one each in the report; a few at most
+        Found f;
+        if (!findMine(p, inv, w, &f) || f.parentItem != kWeaponLocker) break;
+        alignas(16) uint64_t g[4] = {f.guid[0], f.guid[1], 0, 0};
+        vh::invoke<int>(0x6E7EEB7AAE3C48EAull, p, g, kRemoveReason);  // _REMOVE_WEAPON_FROM_PED_BY_GUID(ped, GUID*, reason)
+        bool gone = false;
+        for (int i = 0; i < 30 && !gone; ++i) {
+            WAIT(0);
+            Found now;
+            gone = !findMine(p, inv, w, &now) || now.guid[0] != f.guid[0] || now.guid[1] != f.guid[1];
+        }
+        util::log("give weapon %08X: a record in the weapon locker that isn't on you (slot %08X): %s", w, f.slot,
+                  gone ? "removed by its GUID" : "still there after removing it by its GUID");
+        if (!gone) break;
+        ++removed;
+    }
+    return removed;
+}
+
 // *inHand (0.13.0): whether it's in your hands after (the game owns some tools, the Metal Detector among them, and still
 // won't put them there: checked in game 15 Dec, SET_CURRENT_PED_WEAPON is ignored for it).
 bool give(const Ped& p, uint32_t w, bool equip, bool* inHand = nullptr) {
     std::string why;
+    if (nocat::ported_zworld::unarmed(p)) return false;
     if (!carried(p, w)) {
-        giveOne(p, w, Fit::Keep, &why);
-        for (int i = 0; i < 30 && !carried(p, w); ++i) WAIT(0);
-        if (!carried(p, w)) {
-            util::log("give weapon %08X: %s; replacing one of that kind", w, why.empty() ? "no room" : why.c_str());
+        auto attempt = [&] {
             why.clear();
-            giveOne(p, w, Fit::SwapRemove, &why);
+            giveOne(p, w, Fit::Keep, &why);
             for (int i = 0; i < 30 && !carried(p, w); ++i) WAIT(0);
-        }
+            if (!carried(p, w)) {
+                util::log("give weapon %08X: %s; replacing one of that kind", w, why.empty() ? "no room" : why.c_str());
+                why.clear();
+                giveOne(p, w, Fit::SwapRemove, &why);
+                for (int i = 0; i < 30 && !carried(p, w); ++i) WAIT(0);
+            }
+        };
+        attempt();
+        if (!carried(p, w) && clearGhosts(p, w) > 0) attempt();  // #338: a ghost record was in the way
         if (!carried(p, w)) {  // the place is free now, even where the swap itself brought nothing
             giveOne(p, w, Fit::Keep, &why);
             for (int i = 0; i < 30 && !carried(p, w); ++i) WAIT(0);
@@ -416,14 +466,18 @@ bool clearKind(const Ped& p, int kind, std::string* note) {
 // Put one weapon on your body. Worker fiber.
 bool carryOne(const Ped& p, uint32_t w) {
     if (onBody(p, w)) return true;
-    std::string why;
-    giveOne(p, w, Fit::Keep, &why);
-    if (waitOnBody(p, w, 30)) return true;
-    // No room after all (the place didn't clear): the game picks what to replace, and removes it instead of dropping it.
-    util::log("weapons: loadout: %s didn't fit (%s); replacing", nameOf(w).c_str(), why.empty() ? "no room" : why.c_str());
-    why.clear();
-    giveOne(p, w, Fit::SwapRemove, &why);
-    return waitOnBody(p, w, 30);
+    for (int pass = 0; pass < 2; ++pass) {
+        std::string why;
+        giveOne(p, w, Fit::Keep, &why);
+        if (waitOnBody(p, w, 30)) return true;
+        // No room after all (the place didn't clear): the game picks what to replace, and removes it instead of dropping it.
+        util::log("weapons: loadout: %s didn't fit (%s); replacing", nameOf(w).c_str(), why.empty() ? "no room" : why.c_str());
+        why.clear();
+        giveOne(p, w, Fit::SwapRemove, &why);
+        if (waitOnBody(p, w, 30)) return true;
+        if (pass > 0 || clearGhosts(p, w) == 0) break;  // #338: once more after removing a ghost record
+    }
+    return false;
 }
 
 // keepRest: fill the places the loadout leaves open with what you already carry of that kind (the builder's "Keep").
@@ -476,6 +530,7 @@ void apply(Loadout lo, bool keepRest) {
         uint32_t hand = lo.hand && onBody(p, lo.hand) ? lo.hand
                       : !want[kLong].empty() ? want[kLong][0] : !want[kHand].empty() ? want[kHand][0] : 0;
         if (hand && onBody(p, hand)) WEAPON::SET_CURRENT_PED_WEAPON(p, hand, TRUE, 0, FALSE, FALSE, 0);
+        if (kitChanged) wmods::redraw(p, hand);  // 0.15.0 (#413): its new parts shown, as Saved Weapons does
         g_applying = false;
         g_bodyAt = -1;  // the rows read again
         std::string msg = changed ? util::fmt("Loadout ready: %s", lo.name.c_str()) : util::fmt("You already carry %s", lo.name.c_str());
@@ -558,8 +613,17 @@ void loadSaved() {
     g_savedLoaded = true;
     g_saved.assign(size_t(kLoadoutMax), Loadout{});
     if (util::fileExists(slotsPath())) {
+        // 0.15.0 (#413): a line an earlier version cut has the next loadout stuck to it (saved_lines.h).
         util::Ini ini;
-        ini.load(slotsPath());
+        int cut = 0;
+        for (const std::string& raw : util::readLines(slotsPath()))
+            for (const std::string& l : savedlines::split(util::trim(raw), &cut)) {
+                const size_t eq = l.find('=');
+                if (!l.empty() && l[0] != '#' && eq != std::string::npos) ini.set(util::trim(l.substr(0, eq)), util::trim(l.substr(eq + 1)));
+            }
+        if (cut)
+            util::log("weapons: loadouts_saved.ini: %d saved loadout(s) lost part of their weapon setups to an earlier version's "
+                      "limit (#413); what was written is kept, save them again for the rest", cut);
         g_slotCount = std::max(kLoadoutStart, std::min(kLoadoutMax, ini.geti("count", kLoadoutStart)));
         for (const auto& kv : ini.kv) {
             if (kv.first.rfind("slot.", 0) != 0) continue;
@@ -1042,6 +1106,15 @@ bool partOn(int inv, const uint64_t guid[2]) {
 // Worker fiber. Returns "" when the part is on, else what stopped it.
 std::string giveVariant(const Ped& p, const CatVariant& v) {
     if (!give(p, v.base, true)) return "gun";
+    // Fitted before the gun is in your hands, it kept its standard look (#608).
+    const auto shown = [&] { return currentWeapon(p) == v.base && game::exists(WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(p, 0)); };
+    if (!shown()) {
+        for (int i = 0; i < 90 && !shown(); ++i) {
+            if (i && i % 15 == 0) WEAPON::SET_CURRENT_PED_WEAPON(p, v.base, TRUE, 0, FALSE, FALSE, 0);  // the first can be ignored right after a give
+            WAIT(0);
+        }
+        for (int i = 0; i < 20; ++i) WAIT(0);
+    }
     const int inv = INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(p);
     if (inv == 0 || inv == -1) return "inventory";
     uint64_t ch[2];
@@ -1291,7 +1364,7 @@ int buildMenu() {
 
     ui::get(gun)
         .list("Impact Effect", &g_impact, kImpactNames, "What happens where your shots land.")
-        .integer("Explosion Type", &g_explosionType, 0, 80, 1, "%d", "The game's explosion type for Explosive rounds.")
+        .list("Explosion Type", &g_explosionType, nocat::ported_people::explosionNames(), "What goes off where an Explosive round lands.", [] { nocat::ported_people::explosionPicked(); })
         .real("Explosion Size", &g_explosionSize, 0.1f, 10.f, 0.1f, "%.1fx", "Explosion scale.")
         .toggle("Explosion Sound", &g_explosionSound, "Audible explosions.")
         .toggle("One-Hit Kills", &g_oneHit, "Any ped you shoot dies at once.");
@@ -1337,6 +1410,13 @@ void tick(double now) {
 std::vector<uint32_t> carriedList(const Ped& p) { return game::exists(p) ? carriedAll(p) : std::vector<uint32_t>{}; }
 bool giveTo(const Ped& p, uint32_t w) { return game::exists(p) && give(p, w, false); }
 bool longGun(uint32_t w) { return kindOf(w) == kLong; }
+// Put away, these fall on the ground (each tried in game by #608's author): bats, clubs, tools, sports things, the Cleaver, the Machete.
+bool fallsWhenPutAway(uint32_t weapon) {
+    if (weapon == 0xD5B28DE0u || weapon == 0xED6E6008u) return true;
+    for (const CatWeapon& c : kCatalog)
+        if (c.hash == weapon) return c.cat == 12 || c.cat == 13;
+    return false;
+}
 // Into p's hands, waiting until it's there: right after a give, or while a gun is being put away, the game ignores the
 // first SET_CURRENT_PED_WEAPON (bodyguards, 0.14.0: the first guard of every arming, and every melee guard, stayed
 // unarmed in game). Asked again every 15 frames, half a second at most. Worker fiber.
@@ -1373,6 +1453,10 @@ void giveMe(uint32_t w) {
 int variantsMenu() { return g_varMenu; }
 bool giveHand(const Ped& p, uint32_t w) { return give(p, w, true); }
 // Weapon customization (0.13.0) links a gun's own variants: the page, set to that gun; *count how many it has.
+bool isVariant(uint32_t gun, uint32_t part) {
+    const CatVariant* v = findVariant(part);
+    return v && v->base == gun;
+}
 int variantsOf(uint32_t gun, int* count) {
     validate();
     int n = 0;
@@ -1432,3 +1516,4 @@ bool nocatStore(uint32_t w) {  // straight into the locker at home, as clothes g
     return in;
 }
 }  // namespace weapons
+

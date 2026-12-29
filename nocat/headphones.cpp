@@ -9,6 +9,7 @@
 #include "seh.h"
 #include "kerosene.h"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include "fastmem.h"
 namespace nocat {
@@ -17,6 +18,10 @@ bool supported();
 bool set(const Ped& me, bool on);
 bool state(const Ped& me, std::string* what);
 std::string probe();
+bool any(const Ped& me);                                    // any pair on
+void backOn(double now, const Ped& me, bool free, bool on);  // Headphones Back On; free: on foot, the picture is there
+std::string lastPair();                                     // for the test
+double backAt();                                            // when they last went back on by themselves (util::now), for radio.cpp
 namespace {
 constexpr uint32_t kHeadphones = 0xBCC9A791u;                            // joaat("headphones"): the kind of piece
 constexpr uint32_t kTypeName = 0xCEC8EE68u, kStandard = 0xBCF03FC1u;     // joaat("headphonetype"), joaat("standard")
@@ -302,6 +307,101 @@ bool state(const Ped& me, std::string* what) {
     const Seen s = look(me);
     return s.any && s.type == kStandard;
 }
+
+bool any(const Ped& me) { return supported() && game::exists(me) && look(me).any; }
+
+// ---- Headphones Back On: NoAnnoy-Game-Tweaks (seamless-radio), ShaneMain, 2c440d7 and a3f7b5e (MIT), on KeepHeadphones by realdegrees (MIT) ----
+// The pair the game took off (a building, a cutscene, a load, a ride) goes back on outside. A game script can take it off outdoors too: that
+// is told from you by the item wheel. While it shows, the story script keeps asking which outfits exist; taken off then, or outdoors with no
+// script at work, or a third time in a row, it was you, and it stays off. Kept for each of the two, for this session. Radio Anywhere's pair is never counted.
+namespace {
+struct Last { uint32_t item = 0; metaped::PieceKey key; bool on = false, lost = false; int tries = 0, loads = 0, quick = 0; double tryAt = 0, backAt = -99; } g_last[2];
+Ped g_keepPed;
+double g_keepNext = 0, g_keepSeen = -99, g_keepFrom = 0, g_keepIn = -99, g_keepCar = -99, g_keepBack = -99;
+// Called on the game's own threads after a script's call: no natives, only these.
+constexpr uint64_t kOutfitExists = 0x28E82D6395957260ull, kRemoveItem = 0x015459341C6A1F83ull;  // (outfit) -> bool; (collection, item)
+constexpr uint64_t kWheelShown = 15000, kJustNow = 3000;
+std::atomic<uint32_t> g_pairNow{0};                                     // what you wear
+std::atomic<uint64_t> g_wheelAt{0}, g_scriptOff{0}, g_wheelOff{0};      // the wheel last seen; the pair last taken off by a script, and by you
+void wheelSeen(uint64_t, const uint64_t*, int, const uint64_t*) { g_wheelAt = GetTickCount64(); }
+void itemOff(uint64_t, const uint64_t* args, int argc, const uint64_t*) {
+    const uint32_t pair = g_pairNow;
+    if (argc < 2 || !args || !pair || uint32_t(args[1]) != pair) return;
+    const uint64_t t = GetTickCount64(), wheel = g_wheelAt;
+    g_scriptOff = t;
+    if (wheel && t - wheel < kWheelShown) g_wheelOff = t;
+}
+bool lately(uint64_t at) { return at && GetTickCount64() - at < kJustNow; }
+bool byYou() { return lately(g_wheelOff); }
+bool byGame() { return lately(g_scriptOff) && !byYou(); }
+bool watching() {  // false: this ViceHook can't; then only the places and times below count
+    static const bool k = [] {
+        const HMODULE m = GetModuleHandleW(L"ViceHook.dll");
+        const auto watch = m ? reinterpret_cast<BOOL (*)(uint64_t, void (*)(uint64_t, const uint64_t*, int, const uint64_t*))>(reinterpret_cast<void*>(GetProcAddress(m, "nativeWatch"))) : nullptr;
+        const bool ok = watch && watch(kOutfitExists, &wheelSeen) && watch(kRemoveItem, &itemOff);  // both, or what you do can't be told from the game
+        if (!ok) util::log("headphones: the item wheel can't be watched");
+        return ok;
+    }();
+    return k;
+}
+}  // namespace
+double backAt() { return g_keepBack; }
+void backOn(double now, const Ped& me, bool free, bool on) {
+    if (!on) { if (g_keepPed.valid()) { g_keepPed = Ped{}; g_last[0] = g_last[1] = Last{}; } return; }
+    if (now < g_keepNext && g_keepNext - now < 5.0) return;
+    g_keepNext = now + 0.5;
+    const int w = game::lead();
+    if (w < 0 || w > 1 || !supported()) return;
+    const bool told = watching();
+    if (g_keepPed != me) { g_keepPed = me; g_keepFrom = now; }
+    const bool cut = now - g_keepSeen > 1.5;  // the game had you until now
+    g_keepSeen = now;
+    if (g_probing || g.put || g.item || g_mine.item || g_bareItem) return;  // Radio Anywhere sees to it
+    const bool inside = vh::invoke<int>(0xA89B909E4BE89767ull, Entity(me)) != 0;  // GET_INTERIOR_FROM_ENTITY
+    if (inside) g_keepIn = now;
+    if (!free) g_keepCar = now;
+    const Seen s = look(me);
+    if (!s.read) return;
+    Last& l = g_last[w];
+    if (s.any) {
+        if (l.lost && l.tries) { l.backAt = g_keepBack = now; util::log("headphones: %08X is back on", s.item); }
+        if (s.item && s.item != l.item) {
+            l.item = 0;
+            if (metaped::pieceKey(me, s.item, &l.key)) { l.key.hi = (l.key.hi & ~0x00FF0000u) | 0x000F0000u; l.item = s.item; }
+        }
+        l.on = l.item != 0;
+        g_pairNow = s.item;
+        l.lost = false;
+        l.tries = l.loads = 0;
+        return;
+    }
+    if (l.on) {
+        l.on = false;
+        l.quick = now - l.backAt > 20.0 ? 0 : l.quick + 1;
+        const char* why = cut ? "while the game had you" : now - g_keepIn < 5.0 ? "in a building" : now - g_keepFrom < 30.0 ? "after a load" : now - g_keepCar < 5.0 && l.quick < 2 ? "in a vehicle" : nullptr;
+        const bool game = told && byGame();  // surely not you, however often
+        if (l.quick >= 2) why = game ? "again by the game" : nullptr;
+        else if (!why && game) why = "by the game";
+        if (told && byYou()) why = nullptr;
+        l.lost = why != nullptr;
+        l.tries = l.loads = 0;
+        l.tryAt = now + (l.quick >= 2 ? 10.0 : 1.5);
+        util::log("headphones: %08X came off %s", l.item, why ? why : "by your own hand");
+    }
+    if (!l.lost || inside || !free || now < l.tryAt) return;
+    if (l.tries >= 3 || l.loads > 12) { l.lost = false; util::log("headphones: %08X won't go back on: left off", l.item); return; }
+    if (metaped::pieceLoaded(l.key) != 1) { ++l.loads; metaped::requestPiece(l.key); return; }
+    ++l.tries;
+    l.tryAt = now + 4.0;
+    metaped::wearPiece(me, l.key);
+}
+std::string lastPair() {
+    const int w = game::lead();
+    if (w < 0 || w > 1) return "nobody";
+    const Last& l = g_last[w];
+    return util::fmt("pair %08X, on %d, to go back on %d, tries %d", l.item, int(l.on), int(l.lost), l.tries);
+}
+
 
 // Worker fiber, on foot, with Radio Anywhere off; about 20 s. Then Next Station can be tried by hand, with the game's own button.
 std::string probe() {

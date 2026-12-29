@@ -112,6 +112,9 @@ std::string g_brokenWhat[2];
 int g_autoDone[2] = {0, 0};
 double g_autoWin[2] = {-1e9, -1e9};
 bool g_autoSaid[2] = {false, false};
+double g_skinTried[2] = {-2, -2};            // the loss the skin was already put back for in a mission
+bool g_asMission = false;                    // the test build: as if a mission were on
+bool inMission() { return g_asMission || weatherfix::missionNow() == 1; }
 // 0.13.1: the game's saves wait while the lead you play isn't themselves (see the file's notes)
 constexpr DWORD kHoldMs = 1500;            // renewed every frame while needed: it lapses by itself
 using HoldFn = uint32_t (*)(DWORD);
@@ -130,7 +133,13 @@ double g_saveLetGoAt = 0, g_waitSince = -1;
 // The first hold makes ViceHook hook the game's save calls, which stops every thread twice: about 50 ms. So not for the look
 // a load gives you, before it's been read (it came out of the save), but from the first change of yours on, or a look worn.
 bool g_holdMade = false, g_touched = false;
-enum : int { kNoReason, kLookOn, kBroken, kModel, kUnchecked };
+enum : int { kNoReason, kLookOn, kBroken, kModel, kUnchecked, kKeeping, kDontSave };
+// Don't Save: neither the autosave nor the pause menu's Save writes anything. Held for long at a time: no frame runs while a save loads.
+constexpr DWORD kDontMs = 10 * 60 * 1000;
+bool g_dontSave = false, g_dontLost = false;
+int g_dontDropped = 0;
+BOOL (*g_pauseHoldFn)(DWORD, const char*) = nullptr;
+void (*g_dropFn)(uint32_t) = nullptr;
 
 const char* whoName(int w) { return w == 1 ? "Jason" : "Lucia"; }
 std::wstring path() { return util::dataDir() + L"restore_point.ini"; }
@@ -388,7 +397,10 @@ void wardrobeBack(int w, const Snap& s) {
 // Worker fiber: the head and body back on lead w (p) when they're missing: the point's head and body pieces by their
 // keys first, then the lead's own look 0 (the whole-look dressing of their own model: a full head and body, the price
 // being look 0's hair and clothes, which the 1:1 pass puts right after). Bounded: no build, a few seconds at most.
-bool repairBody(int w, const Ped& p, const Snap* s) {
+// noRoom: whether what they're missing couldn't even be asked for, the game too full (not some other piece meanwhile).
+bool repairBody(int w, const Ped& p, const Snap* s, bool* noRoom = nullptr) {
+    bool full = false;
+    if (noRoom) *noRoom = false;
     Health h;
     healthNow(p, w, &h);
     if (!h.read) return false;
@@ -403,7 +415,8 @@ bool repairBody(int w, const Ped& p, const Snap* s) {
             metaped::PieceKey k = x.key;
             if (x.keyAt < 0 && !metaped::pieceKey(p, x.item, &k)) continue;
             for (int i = 0; i < 40 && metaped::pieceLoaded(k) == 0; ++i) {
-                if (i % 10 == 0) metaped::requestPiece(k, nullptr);
+                const double asked = util::now();
+                if (i % 10 == 0 && !metaped::requestPiece(k, nullptr) && metaped::buildPart(x.cat) && metaped::noRoomAt() >= asked) full = true;
                 WAIT(50);
             }
             put += metaped::wearPiece(p, k) ? 1 : 0;
@@ -415,11 +428,44 @@ bool repairBody(int w, const Ped& p, const Snap* s) {
     }
     const uint64_t own = s && s->model ? s->model : game::modelOf(p);
     std::string why;
+    const double asked = util::now();
     const looks::Result r = looks::wearFrom(p, own, 0, &why);
+    if (r != looks::Result::Done && metaped::noRoomAt() >= asked) full = true;
     WAIT(500);
     healthNow(p, w, &h);
     util::log("failsafe: %s in their own model's look 0: %s%s%s; %s", whoName(w), looks::text(r), why.empty() ? "" : ", ", why.c_str(),
               missingText(h, w, false).c_str());
+    if (noRoom) *noRoom = full && !whole(h, w);
+    return whole(h, w);
+}
+// In place: only head, body and what's on the skin (tattoos, make-up, tone), by their keys. The ped stays the same one, so a mission
+// doesn't notice, and no clothes, accessories or hair are touched.
+bool skinIn(int w, const Ped& p, const std::vector<metaped::Worn>& pieces, const char* when) {
+    std::vector<metaped::Worn> now;
+    if (!readRaw(p, &now)) return false;
+    Health h = measure(now);
+    if (whole(h, w)) return true;
+    util::log("failsafe: %s has %s (%s): the skin put back in place", whoName(w), missingText(h, w, false).c_str(), when);
+    int put = 0, asked = 0;
+    for (int pass = 0; pass < 2; ++pass) {  // the head and the body first, then what lies on them
+        for (const metaped::Worn& x : pieces) {
+            const bool base = metaped::buildPart(x.cat);
+            if (base != (pass == 0) || !x.item || (!base && (metaped::covers(x.cat) || metaped::listable(x.cat)))) continue;
+            // one of its kind is on already (a new tattoo in the same place): that one stays
+            if (std::any_of(now.begin(), now.end(), [&x](const metaped::Worn& y) { return y.item == x.item || y.cat == x.cat; })) continue;
+            metaped::PieceKey k = x.key;
+            if (x.keyAt < 0 && !metaped::pieceKey(p, x.item, &k)) continue;
+            ++asked;
+            for (int i = 0; i < 40 && metaped::pieceLoaded(k) != 1; ++i) {
+                if (i % 10 == 0) metaped::requestPiece(k, nullptr);
+                WAIT(50);
+            }
+            put += metaped::wearPiece(p, k) ? 1 : 0;
+        }
+        WAIT(300);
+    }
+    healthNow(p, w, &h);
+    util::log("failsafe: %s: %d of %d skin pieces put back in place: %s", whoName(w), put, asked, missingText(h, w, false).c_str());
     return whole(h, w);
 }
 const Snap* pick(int w, bool golden) {
@@ -460,8 +506,9 @@ bool restoreHere(int w, bool golden, bool automatic = false) {
     util::log("failsafe: %s built afresh from their story record: %s", whoName(w), built ? "ok" : "FAILED");
     WAIT(300);
     Ped me = game::me();
+    bool noRoom = false;
     // 3. the head and body, if the record didn't bring them (a save that baked the damage in)
-    repairBody(w, me, s.empty() ? nullptr : &s);
+    repairBody(w, me, s.empty() ? nullptr : &s, &noRoom);
     // 4. every saved piece, 1:1 (body parts are never taken off; hair only once the saved hair is on)
     std::vector<metaped::Worn> left;
     me = game::me();
@@ -470,7 +517,7 @@ bool restoreHere(int w, bool golden, bool automatic = false) {
     Health h;
     healthNow(me, w, &h);
     if (!whole(h, w)) {
-        repairBody(w, me, s.empty() ? nullptr : &s);
+        repairBody(w, me, s.empty() ? nullptr : &s, &noRoom);
         healthNow(me, w, &h);
     }
     const bool ok = whole(h, w);
@@ -494,6 +541,11 @@ bool restoreHere(int w, bool golden, bool automatic = false) {
             util::notify(i18n::tr("%s had no head or body (a save made in another look): Kerosene put them back as at %s.%s").c_str(), i18n::tr(whoName(w)).c_str(),
                          dateOf(s).c_str(), (" " + i18n::tr(kept ? "Your next save keeps it." : "Save the game so it stays.")).c_str());
         return true;
+    }
+    if (!ok && noRoom) {  // not the save's fault: what they need couldn't be asked for
+        util::notify(i18n::tr("Restore Character: %s still has %s. The game has no room to load more clothes right now: try again in a minute, or restart the game").c_str(),
+                     i18n::tr(whoName(w)).c_str(), i18n::tr(missingText(h, w, false)).c_str());
+        return false;
     }
     if (!ok) {
         util::notify(i18n::tr("Restore Character: %s still has %s. The save's record of them is damaged: load an earlier save (ViceHook.log, \"failsafe\")").c_str(),
@@ -584,7 +636,16 @@ void autoTick(double now) {
         }
     }
     if (g_brokenSince[w] < 0 || !g_auto || now - g_brokenSince[w] < kAutoAfter) return;
-    if (weatherfix::missionNow() == 1) return;  // a mission's or activity's outfit isn't ours to undo: in free roam
+    if (inMission()) {  // no new ped in a mission: only the skin back, in place, once per loss; the whole restore after it if that didn't do
+        if (g_skinTried[w] == g_brokenSince[w]) return;
+        g_skinTried[w] = g_brokenSince[w];
+        post("Repairing your character", [w] {
+            const Ped p = game::me();
+            if (game::lead() == w) skinBack(w, p, {}, "a mission is on");
+        });
+        g_autoLook.clear();
+        return;
+    }
     if (now - g_autoWin[w] > kAutoWindow) g_autoWin[w] = now, g_autoDone[w] = 0;
     if (g_autoDone[w] >= kAutoMost) {
         if (!g_autoSaid[w]) {
@@ -603,7 +664,8 @@ void autoTick(double now) {
     g_brokenSince[w] = -1;
     g_autoLook.clear();
     post("Repairing your character", [w, looks] {
-        restoreHere(w, false, true);
+        // in place first: they keep every piece of clothing they have on; built afresh only if that doesn't do
+        if (looks || game::lead() != w || !skinBack(w, game::me(), {}, "in free roam")) restoreHere(w, false, true);
         if (looks) wearlook::resume(looks);
     });
 }
@@ -623,7 +685,9 @@ bool saveApi(double now) {
     }
     return g_holdFn != nullptr;
 }
+bool g_worldSave = false;  // Zombie World is on
 int saveReason() {
+    if (g_dontSave || g_worldSave) return kDontSave;  // before everything else: no save goes ahead
     if (game::transformed()) return g_holdModel ? kModel : kNoReason;  // a model: the lead's look isn't what's saved
     const int w = game::lead();
     if (g_restoring || (w >= 0 && g_brokenSince[w] >= 0)) return kBroken;  // and while a restore runs: never a save of half a repair
@@ -631,11 +695,51 @@ int saveReason() {
     // Kerosene can't read never keeps the saves waiting)
     if (w >= 0 && g_uncheckedSince >= 0 && util::now() - g_uncheckedSince < kUncheckedHold && (g_holdMade || g_touched || wearlook::onMask())) return kUnchecked;
     if (wearlook::onMask()) return kLookOn;
+    // 0.14.2 (#364): a change of Kerosene's to their clothes not written for the save yet (Keep Changes in Save): the
+    // save waits for it (bounded: the wardrobe lets a write go after 90 s, and drops it in a mission)
+    if (w >= 0 && wardrobe::saveWritePending(w)) return kKeeping;
     return kNoReason;
 }
 const char* reasonText(int r) {
     return r == kModel ? "you're not Jason or Lucia" : r == kBroken ? "the lead you play has no head or body"
-         : r == kUnchecked ? "the lead you play is checked after a change" : "a look of Wear Their Look is on";
+         : r == kUnchecked ? "the lead you play is checked after a change"
+         : r == kKeeping ? "a change to the lead's clothes is written for the save" : "a look of Wear Their Look is on";
+}
+// 0.14.2 (#364): when the game is seen saving, into Kerosene\keep_changes.log with Keep Changes in Save's steps, so a
+// report shows whether a save went by while a change waited (ViceHook.log starts afresh at each start).
+void saveSeenTick(double now) {
+    static double next = 0;
+    static int was = 0;
+    if (now < next) return;
+    next = now + 0.25;
+    if (!g_runningFn) saveApi(now);
+    if (!g_runningFn) return;
+    const int running = g_runningFn();
+    if (running == 1 && was != 1) {
+        const int w = game::lead();
+        wardrobe::keepLog("the game is saving (%s's changes %s)", w == 1 ? "Jason" : w == 0 ? "Lucia" : "no lead",
+                          w >= 0 && wardrobe::saveWritePending(w) ? "NOT written yet" : "written or none");
+    }
+    if (running != 1 && was == 1) wardrobe::keepLog("the game's save is done");
+    was = running;
+}
+bool dontHold() {  // both holds, for the next ten minutes; what the game asked for meanwhile is dropped
+    const uint32_t waiting = g_holdFn(kDontMs);
+    g_holdMade = true;
+    const bool menu = g_pauseHoldFn(kDontMs, i18n::tr(g_worldSave ? "Not saved: Zombie World is on (nocat.menu)" : "Not saved: Don't Save is on (nocat.menu)").c_str()) != FALSE;
+    if (waiting != 0xFFFFFFFFu && (waiting & 7)) {
+        g_dropFn(waiting & 7);
+        ++g_dontDropped;
+        util::log("failsafe: a save of the game's was dropped (Don't Save, 0x%X)", waiting);
+    }
+    return waiting != 0xFFFFFFFFu && menu;
+}
+void dontLetGo() {
+    g_dropFn(7);
+    g_holdFn(0);
+    g_pauseHoldFn(0, nullptr);
+    g_holding = g_saidWait = g_holdSaid = false;
+    g_waitSince = -1;
 }
 void saveGuardTick(double now) {
     if (g_cantHold) return;
@@ -654,6 +758,16 @@ void saveGuardTick(double now) {
         return;
     }
     const int why = saveReason();
+    if (why == kDontSave) {
+        g_holding = dontHold();
+        if (!g_holding) {
+            util::log("failsafe: Don't Save can't hold the saves any more: off");
+            dontLetGo();
+            g_dontLost = g_dontSave;
+            g_dontSave = g_worldSave = false;
+        }
+        return;
+    }
     if (why == kNoReason) {
         if (g_holding) {
             g_holdFn(0);
@@ -682,6 +796,10 @@ void saveGuardTick(double now) {
         g_waitSince = now;
         util::log("failsafe: a save of the game's waits (%s, 0x%X)", reasonText(why), waiting);
     }
+    if (why == kKeeping) {  // 0.14.2 (#364): the noted change written first; the save goes ahead once it's done
+        wardrobe::writeForSave();
+        return;
+    }
     if (why == kLookOn && !jobs::busy() && !g_restoring && weatherfix::missionNow() != 1) {
         // The look stays on you; the outfits the game made for it come out of what the save holds while it's written.
         for (int i = 0; i < 2; ++i) {
@@ -701,7 +819,7 @@ void saveGuardTick(double now) {
         util::log("failsafe: the save goes ahead, with Jason and Lucia as themselves in it");
         return;
     }
-    if (!g_saidWait && now - g_waitSince > 60.0) {
+    if (!g_saidWait && now - g_waitSince > 60.0 && why != kKeeping) {
         g_saidWait = true;
         util::notify("%s", i18n::tr(why == kModel ? "The game's autosave waits until you're Jason or Lucia again (a save made as someone else loads "
                                                     "wrong). To save anyway: Restore Character (Failsafe) > Hold Saves While a Model"
@@ -719,6 +837,14 @@ int health(const Ped& p, int w) {
     if (!readRaw(p, &raw)) return -1;
     const Health h = measure(raw);
     return h.head && bodyOk(h, w, false) ? 1 : 0;
+}
+bool skinBack(int w, const Ped& p, const std::vector<metaped::Worn>& from, const char* when) {
+    if (w < 0 || w > 1 || !game::exists(p)) return false;
+    load();
+    const Health h = measure(from);
+    if (h.head && bodyOk(h, w, false)) return skinIn(w, p, from, when);
+    const Snap* s = pick(w, false);
+    return s && skinIn(w, p, s->pieces, when);
 }
 bool broken() {
     const int w = game::lead();
@@ -747,6 +873,7 @@ void tick(double now) {
         s_guardNext = now + 0.2;
         saveGuardTick(now);
     }
+    saveSeenTick(now);   // 0.14.2 (#364)
     if ((g_taken[0] || g_changed[0]) && (g_taken[1] || g_changed[1])) return;  // both kept: nothing more this session
     if (now < g_next) return;
     load();
@@ -793,6 +920,60 @@ void beforeChange(const char* what) {
 
 bool* repairAuto() { load(); return &g_auto; }
 bool savesHeld() { return g_holding || g_saveStep == 1; }
+bool nocatDontSaving() { return g_dontSave; }
+int nocatDontDropped() { return g_dontDropped; }
+bool nocatDontLost() { return std::exchange(g_dontLost, false); }  // true once, after a hold that failed while it was on
+int nocatAutosave() { return g_runningFn ? g_runningFn() : -1; }
+// The switch. "" when it's done, or why not. Script thread.
+const char* nocatDontSave(bool on) {
+    if (on == g_dontSave) return "";
+    if (on && g_worldSave) { g_dontSave = true; return ""; }  // held already
+    if (!on) {
+        g_dontSave = false;
+        if (g_worldSave) return "";  // Zombie World still holds them
+        dontLetGo();
+        saveGuardTick(util::now());  // another reason to hold them takes over at once
+        util::log("failsafe: Don't Save off, %d saves dropped", g_dontDropped);
+        return "";
+    }
+    load();
+    g_saveLookAt = -1e9;
+    if (saveApi(util::now()) && !g_dropFn) {
+        const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+        g_pauseHoldFn = reinterpret_cast<decltype(g_pauseHoldFn)>(reinterpret_cast<void*>(GetProcAddress(vh, "holdPauseSave")));
+        g_dropFn = reinterpret_cast<decltype(g_dropFn)>(reinterpret_cast<void*>(GetProcAddress(vh, "dropHeldSaves")));
+    }
+    if (!g_holdFn || !g_pauseHoldFn || !g_dropFn) return "Don't Save needs a newer ViceHook";
+    if (g_cantHold) return "Don't Save can't hold the saves right now";
+    if (g_saveStep == 1 || nocatAutosave() == 1) return "The game is saving right now. Try again in a moment";
+    if (!dontHold()) {
+        dontLetGo();
+        return "Don't Save can't hold the saves right now";
+    }
+    g_dontSave = g_holding = true;
+    util::log("failsafe: Don't Save on: the autosave and the pause menu's Save are held");
+    return "";
+}
+// Zombie World's own hold. "" when it's done, or why not. Script thread.
+const char* nocatWorldSave(bool on) {
+    if (on == g_worldSave) return "";
+    if (on) {
+        if (!g_dontSave) {
+            if (const char* why = nocatDontSave(true); *why) return why;
+            g_dontSave = false;  // the hold is made; its reason from here on:
+        }
+        g_worldSave = true;
+        util::log("failsafe: the game's saves wait while Zombie World is on");
+        return "";
+    }
+    g_worldSave = false;
+    if (g_dontSave) return "";
+    dontLetGo();
+    saveGuardTick(util::now());
+    util::log("failsafe: Zombie World is over: the game saves again");
+    return "";
+}
+bool nocatWorldHeld() { return g_worldSave; }  // false too once ViceHook refused to hold them on
 void testHoldModel(bool on) { load(); g_holdModel = on; }
 void testAuto(bool on) { load(); g_auto = on; g_autoNext = 0; g_autoDone[0] = g_autoDone[1] = 0; g_autoSaid[0] = g_autoSaid[1] = false; }
 

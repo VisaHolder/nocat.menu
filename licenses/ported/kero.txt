@@ -1,0 +1,44 @@
+==============================================================================
+Kerosene: features from open pull requests
+https://github.com/ACDevkit/Kerosene/pulls
+
+#373              mokkamokacaffe      6078784  Heal Bodyguards
+#374              mokkamokacaffe      6dad214  Always Shoeless
+#313              Syarx               89a63f2  Clothes Only
+#201              Gamen0ut            d2ae9ab  Step Ahead, Step Up, Step Down
+#399              SixEyedVixen        9e1f4be  Heal also washes off blood and dries you
+#442              Infiexe             c912291  Skin
+#328              selebate            dd3336a  Never Hungry
+#470 (with #457)  Infiexe             f136cc8  Body Shape for any adult you play, saved bodies
+#166              akarakalp           849bdc3  My Music (the folder player only)
+#446              Denni               d2a7229  Mod Shop Here, Barber Here, Nails Here, Tattoo Here (without its Clothes Here)
+#445              William Polansky    1a646f2  Vehicle part names
+#451              Daniel210191        2a5f8a7  Steal Cars unlocks the car you try to enter
+#418              mrpresidentb        01c47d8  Tank Mode
+#357              Outpox              8a966a1  Differential Lock
+#284              LukaTheHero         325008a  Nitrous rows for electric cars
+#302              Daniel210191        e0dd9ee  Surface Grip
+
+All of them are changes to Kerosene, under its licence:
+
+MIT License
+
+Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

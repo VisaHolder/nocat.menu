@@ -3,13 +3,17 @@
 // Everything a switch here changes in the game is remembered with the car it was changed on, and put back once: when the
 // switch goes off, when you change car, or by off(). Compiled against 1.0.2.1's natives; the ones marked GUESS below have
 // a name from the native list, but what their arguments mean is taken from GTA V / RDR2 and wants a look in game.
+#include "seh.h"
 #include "kerosene.h"
+#include "flightmath.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 namespace nocat::ported { void vehicleRows(ui::Menu& m); }
 namespace nocat::nearcar { void rows(ui::Menu& m); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
 namespace nocat::extrasn2 { bool flyingUfo(); }
+namespace nocat { float frameTime(float wall); }  // aimcam.cpp
 namespace nocat {
 namespace extrasv {
 namespace {
@@ -184,6 +188,21 @@ void dirt(bool filthy) {
     if (!filthy && game::nativeOk(kWashDecals)) GRAPHICS::WASH_DECALS_FROM_VEHICLE(v, 1.f);  // GUESS: how much comes off, 1 all
 }
 
+// The switches show how the car really is, whichever car that is now. Only looked at while the menu is open.
+bool g_engineOn = true, g_doorsOpen = false, g_locked = false;
+double g_syncNext = 0;
+void syncSwitches(double now) {
+    if (!ui::isOpen() || now < g_syncNext) return;
+    g_syncNext = now + 0.5;
+    Vehicle v = sitting();
+    if (!v.valid()) v = lastCar();
+    const bool there = v.valid();
+    g_engineOn = !there || !(g_engineCar == v);
+    g_locked = there && game::nativeOk(kLockGet) && VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS(v) >= 2;
+    g_doorsOpen = false;
+    for (int d = 0; there && d < kDoors && !g_doorsOpen; ++d) g_doorsOpen = !doorBroken(v, d) && doorOpen(v, d);
+}
+
 // ---- lights, hazards, invisible: on the car you're in, put back on the one you leave for another ----
 int g_lights = 0, g_lightsSet = 0;
 bool g_hazard = false, g_invisible = false;
@@ -236,69 +255,179 @@ void lookTick(double now, const Vehicle& car) {
     }
 }
 
-// ---- Flying Car ----
+// ---- Flying Car: on the road the game drives it, in the air flightmath.h does ----
+// In the air the menu owns the car's rotation and speed; gravity is off, so the game adds no second one. What the game gives back is
+// compared with what was sent: far off means it hit something, and the flight goes on with what's left. 
+namespace fm = flightmath;
 bool g_fly = false;
 float g_flyMax = 60.f;  // m/s
-Vehicle g_flyCar;
-float g_speed = 0, g_lift = 0, g_yaw = 0, g_pitch = 0, g_sent = 0;
-double g_flyFrom = 0, g_flyLast = 0, g_flyGravity = 0;
+Vehicle g_flyCar;       // the one in the air
+struct Flying {
+    fm::Car body;
+    fm::Anchor place;
+    fm::V3 sent, sentBefore, at;
+    double from = 0, gravity = 0, stuck = 0;
+    float space = 0;    // free below its wheels
+    bool known = false;
+} g_air;
+double g_flyLast = 0, g_liftTap = -10, g_liftAsked = 0, g_offGround = 0, g_landed = -10, g_restNext = 0;
+float g_rest = 0.6f;    // how high the car's middle is when it stands
+bool g_flyLetGo = false;  // the take-off buttons, after a landing
+Vehicle g_restCar;
+int g_flyKind = 0;      // 0 a car or bike, 1 a boat, 2 one that this isn't for
+fm::V3 fv(const Vector3& v) { return {v.x, v.y, v.z}; }
+Vector3 gv(const fm::V3& v) { return game::vec(v.x, v.y, v.z); }
+fm::V3 worldSpeed(const Entity& e) { return fv(vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE)); }  // GET_ENTITY_SPEED_VECTOR
+
+// The ground or the water below P, seen from OVER above it.
+bool floorBelow(const fm::V3& p, float over, const Entity& ignore, float* z) {
+    bool got = false;
+    const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(game::vec(p.x, p.y, p.z + over), game::vec(p.x, p.y, p.z - 900.f), 1 | 2 | 16, ignore, 7);  // the world, vehicles, objects
+    alignas(16) uint64_t hit[2] = {}, end[2] = {}, normal[2] = {}, ent[2] = {};
+    if (vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, end, normal, ent, FALSE) == 2 && (hit[0] & 0xFF)) {  // GET_SHAPE_TEST_RESULT
+        Vector3 at, n;
+        memcpy(&at, end, sizeof at);
+        memcpy(&n, normal, sizeof n);
+        if (std::isfinite(at.z) && n.z > 0.5f) { *z = at.z; got = true; }
+    }
+    if (game::nativeOk(kWaves)) {
+        alignas(16) float w[4] = {};
+        if (yes(WATER::GET_WATER_HEIGHT(game::vec(p.x, p.y, p.z + over), reinterpret_cast<Any>(w))) && std::isfinite(w[0]) && std::fabs(w[0]) < 2000.f) {
+            const float level = w[0] + (g_flyKind == 1 ? 0.f : 0.5f);  // a car stays just over it, a boat may sit down on it
+            if (!got || level > *z) *z = level;
+            got = true;
+        }
+    }
+    return got;
+}
+
 void land() {
     if (game::exists(g_flyCar)) ENTITY::SET_ENTITY_HAS_GRAVITY(g_flyCar, TRUE);
     g_flyCar = Vehicle{};
+    g_landed = util::now();
+    g_flyLetGo = true;
+    g_liftAsked = g_offGround = 0;
 }
-void flyTick(double now, const Vehicle& car) {
-    const bool can = g_fly && car.valid() && game::driverSeat() && !yes(ENTITY::IS_ENTITY_DEAD(game::me())) && !yes(ENTITY::IS_ENTITY_DEAD(car)) &&
-                     !noclip::active() && !freecam::active() && !spooner::active() && !vautodrive::active();
-    if (g_flyCar.valid() && (!can || !(car == g_flyCar))) land();
-    if (!can) return;
-    const float dt = float(std::clamp(now - g_flyLast, 0.0, 0.1));
-    g_flyLast = now;
-    if (!g_flyCar.valid()) {
-        g_flyCar = car;
-        g_speed = std::min(ENTITY::GET_ENTITY_SPEED(car), g_flyMax);
-        g_yaw = game::heading(car);
-        g_lift = g_pitch = g_sent = 0.f;
-        g_flyFrom = now;
-        g_flyGravity = 0;
-    }
-    if (now >= g_flyGravity) { g_flyGravity = now + 0.5; ENTITY::SET_ENTITY_HAS_GRAVITY(car, FALSE); }
-    float gas = 0.f, brake = 0.f, up = 0.f;
+fm::Input flyInput() {
+    fm::Input in;
     if (!ui::textInputActive() && !ui::capturingKey()) {
-        gas = ui::keyDown('W') ? 1.f : 0.f;
-        brake = ui::keyDown('S') ? 1.f : 0.f;
-        up = (ui::keyDown(VK_SPACE) ? 1.f : 0.f) - (ui::keyDown(VK_CONTROL) ? 1.f : 0.f);
+        const auto key = [](int k) { return ui::keyDown(k) ? 1.f : 0.f; };
+        in.gas = key('W');
+        in.brake = key('S');
+        in.x = key('D') - key('A');
+        in.up = key(VK_SPACE) - key(VK_CONTROL);
+        if (!ui::isOpen()) in.y = key(VK_UP) - key(VK_DOWN);  // open, the arrows are the menu's
     }
     util::Pad pad;
     if (util::padState(&pad)) {
-        gas = std::max(gas, float(pad.rightTrigger) / 255.f);
-        brake = std::max(brake, float(pad.leftTrigger) / 255.f);
-        up += ((pad.buttons & 0x0200) ? 1.f : 0.f) - ((pad.buttons & 0x0100) ? 1.f : 0.f);  // RB, LB
+        const float x = float(pad.lx) / 32767.f, y = float(pad.ly) / 32767.f, out = std::hypot(x, y);
+        if (out > 0.14f) {
+            const float k = std::min(1.f, (out - 0.14f) / 0.82f), fine = k * (0.6f + 0.4f * k) / out;  // finer near the middle
+            in.x = x * fine;
+            in.y = y * fine;
+        }
+        in.gas = std::max(in.gas, float(pad.rightTrigger) / 255.f);
+        in.brake = std::max(in.brake, float(pad.leftTrigger) / 255.f);
+        if (!ui::isOpen()) in.up += ((pad.buttons & 0x0200) ? 1.f : 0.f) - ((pad.buttons & 0x0100) ? 1.f : 0.f);  // RB, LB
     }
-    up = std::clamp(up, -1.f, 1.f);
-    if (now - g_flyFrom < 0.7) up = std::max(up, 0.5f);  // off the road first
-    // Flown into something: what's left of the speed, not the speed wanted.
-    const float real = ENTITY::GET_ENTITY_SPEED(car);
-    if (now - g_flyFrom > 1.0 && g_sent > 8.f && real < g_sent * 0.4f) g_speed *= real / g_sent;
-    const float most = std::max(5.f, g_flyMax);
-    if (gas > 0.05f) g_speed += gas * most * 0.45f * dt;
-    else if (brake <= 0.05f) g_speed -= g_speed * std::min(1.f, 0.6f * dt);  // hands off: it glides to a hover
-    if (brake > 0.05f) g_speed -= brake * most * (g_speed > 0.f ? 1.2f : 0.3f) * dt;
-    g_speed = std::clamp(g_speed, -most * 0.25f, most);
-    g_lift += (up * std::max(6.f, most * 0.3f) - g_lift) * std::min(1.f, 4.f * dt);
-    // The nose follows the camera while you give gas or brake; hands off you can look around. The camera sits above the car
-    // and looks a little down on it: that much is taken off, so level is level.
+    in.up = std::clamp(in.up, -1.f, 1.f);
+    return in;
+}
+void takeOff(double now, const Vehicle& car, const fm::V3& at) {
+    static const bool s_unload = util::onPluginUnload(&land);  // a reload in the air: its weight back first
+    const fm::V3 nose = fv(game::offset(car, 0.f, 1.f, 0.f)) - at, right = fv(game::offset(car, 1.f, 0.f, 0.f)) - at, top = fv(game::offset(car, 0.f, 0.f, 1.f)) - at;
+    g_air = Flying{};
+    g_air.body.start(worldSpeed(car), std::atan2(-nose.x, nose.y), std::asin(std::clamp(nose.z, -1.f, 1.f)), std::atan2(-right.z, top.z));
+    g_air.sent = g_air.sentBefore = g_air.body.v;
+    g_air.at = at;
+    g_air.from = g_air.stuck = now;
+    g_flyCar = car;
+    util::log("flying car: up, at %.1f %.1f %.1f, rest %.2f", at.x, at.y, at.z, g_rest);
+    PHYSICS::ACTIVATE_PHYSICS(car);
+}
+void flyTick(double now, const Vehicle& car) {
+    const bool can = g_fly && car.valid() && game::driverSeat() && !yes(ENTITY::IS_ENTITY_DEAD(game::me())) && !yes(ENTITY::IS_ENTITY_DEAD(car)) &&
+                     !noclip::active() && !freecam::active() && !spooner::active() && !vautodrive::active() && !teleport::busy() && !extrasn2::flyingUfo();
+    if (g_flyCar.valid() && (!can || !(car == g_flyCar))) {
+        util::log("flying car: ends: on %d, seat %d, dead %d %d, noclip %d, camera %d %d, auto %d, teleport %d, ufo %d, same car %d", g_fly, game::driverSeat(), yes(ENTITY::IS_ENTITY_DEAD(game::me())), car.valid() && yes(ENTITY::IS_ENTITY_DEAD(car)),
+                  noclip::active(), freecam::active(), spooner::active(), vautodrive::active(), teleport::busy(), extrasn2::flyingUfo(), car == g_flyCar);
+        land();
+    }
+    const float wall = float(std::clamp(now - g_flyLast, 0.0, 0.1)), dt = frameTime(wall);  // slow motion slows the flight too
+    g_flyLast = now;
+    if (!can || wall <= 0.f) return;
+    if (!(car == g_restCar)) {
+        g_restCar = car;
+        g_rest = 0.6f;
+        g_restNext = 0;
+        const uint64_t model = game::modelOf(car);
+        const auto is = [&](uint64_t native) { return game::nativeOk(native) && yes(vh::invoke<BOOL>(native, model)); };
+        g_flyKind = is(0x535078529427C5E3ull) || is(0x6241EB3F464A92E9ull) || isTrain(car) ? 2 : game::modelIsBoat(model) ? 1 : 0;  // IS_THIS_MODEL_A_PLANE, _HELI
+    }
+    if (g_flyKind == 2) return;  // those fly by themselves, or never
+    const fm::Input in = flyInput();
+    const fm::V3 at = fv(game::coords(car)), real = worldSpeed(car);
+    if (!fm::finite(at) || !fm::finite(real)) return;
+    const bool wheels = yes(VEHICLE::IS_VEHICLE_ON_ALL_WHEELS(car));
+
+    if (!g_flyCar.valid()) {  // the game drives
+        const float speed = fm::length(real);
+        const bool sits = wheels || (g_flyKind == 1 && yes(ENTITY::IS_ENTITY_IN_WATER(car)));
+        if (sits && now >= g_restNext) {
+            g_restNext = now + 0.4;
+            float z = 0;
+            if (floorBelow(at, 0.3f, car, &z) && at.z - z > 0.05f && at.z - z < 3.f) g_rest = at.z - z;
+        }
+        // RB is the handbrake too: only its second quick press lifts, a long or a single pull never does.
+        static bool s_up = false, s_twice = false;
+        const bool upNow = in.up > 0.5f;
+        if (upNow && !s_up) { s_twice = now - g_liftTap < 0.45; g_liftTap = now; }
+        if (!upNow) s_twice = false;
+        s_up = upNow;
+        const bool twice = upNow && s_twice, asks = twice;
+        if (!asks) g_flyLetGo = false;
+        if (!asks || g_flyLetGo) g_liftAsked = 0;
+        else if (g_liftAsked == 0) g_liftAsked = now;
+        if (!(g_liftAsked > 0 && now - g_liftAsked > 0.05)) return;
+        takeOff(now, car, at);
+    }
+
+    Flying& f = g_air;
+    // On its springs it keeps its weight, or they would throw it up.
+    if (now >= f.gravity && (!wheels || now - f.from > 0.5)) { f.gravity = now + 0.5; ENTITY::SET_ENTITY_HAS_GRAVITY(car, FALSE); }
+    if (fm::length(at - f.at) > 15.f + fm::length(f.sent) * wall * 3.f) { f.body.start({}, f.body.yaw, 0.f, 0.f); f.place.on = false; f.sent = f.sentBefore = {}; }  // put somewhere else
+    else if (now - f.from > 0.25) {
+        const float off = std::min(fm::length(real - f.sent), fm::length(real - f.sentBefore));
+        if (off > std::max(2.5f, fm::length(f.sent) * 0.12f)) { f.body.bumped(real); f.place.on = false; }
+    }
+    f.at = at;
+    fm::Ground g;
+    float z = 0;
+    const fm::V3 soon = at + f.body.velocity() * g.soon;
+    if (floorBelow(at, 0.5f, car, &z)) { g.known = true; g.space = at.z - g_rest - z; }
+    if (floorBelow({soon.x, soon.y, at.z}, 3.f, car, &z)) { g.aheadKnown = true; g.ahead = at.z - g_rest - z; }
+    f.space = g.space;
+    f.known = g.known;
+    // Down again: all wheels on it, or as low as it stands, and nothing that wants it up.
+    const bool wantsUp = in.up > 0.1f || (in.y < -0.3f && f.body.v.z > 0.5f);
+    // The game may still say "on all wheels" from before, high in the air (seen 159 m up): the ground has to be there too.
+    const bool onIt = (wheels && (!g.known || g.space < 0.8f)) || (g.known && g.space < 0.06f && f.body.velocity().z < 0.3f && (g_flyKind == 1 || !yes(ENTITY::IS_ENTITY_IN_AIR(car)) || fm::length(f.body.v) < 1.f));
+    // Or something keeps it from going lower: a kerb, a wreck under it.
+    if (wantsUp || !g.known || g.space > 1.2f || f.sent.z > -0.4f || std::fabs(real.z) > 0.25f || fm::length(real) > 2.f) f.stuck = now;
+    if (now - f.from > 1.2 && !wantsUp && (onIt || now - f.stuck > 0.4)) {
+        util::log("flying car: down after %.1f s: wheels %d, floor known %d, %.2f m free, stuck %.1f s, real %.2f m/s", now - f.from, wheels, g.known, g.space, now - f.stuck, fm::length(real));
+        return land();
+    }
+
+    f.body.step(dt, in, g, g_flyMax);
+    const bool still = f.body.calm() > 0.97f && std::fabs(in.up) < 0.05f && in.gas < 0.05f && in.brake < 0.05f && f.space > 1.f;
+    const fm::V3 v = f.body.velocity() + f.place.hold(at, still, 2.f);
     const float unit = game::rotIsDegrees() ? 0.01745329252f : 1.f;
-    const bool steer = gas > 0.05f || brake > 0.05f;
-    const Vector3 cam = CAM::GET_GAMEPLAY_CAM_ROT(2);
-    const float ease = std::min(1.f, 3.5f * dt);
-    if (steer) g_yaw += std::remainder(cam.z * unit - g_yaw, 6.28318531f) * ease;
-    g_yaw = std::remainder(g_yaw, 6.28318531f);
-    g_pitch += ((steer ? std::clamp(cam.x * unit + 0.12f, -1.2f, 1.2f) : 0.f) - g_pitch) * ease;
-    ENTITY::SET_ENTITY_ROTATION(car, game::vec(g_pitch / unit, 0.f, g_yaw / unit), 2, TRUE);
-    const Vector3 v = game::vec(-std::sin(g_yaw) * std::cos(g_pitch) * g_speed, std::cos(g_yaw) * std::cos(g_pitch) * g_speed,
-                                std::sin(g_pitch) * g_speed + g_lift);
-    ENTITY::SET_ENTITY_VELOCITY(car, v);
-    g_sent = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    ENTITY::SET_ENTITY_ROTATION(car, game::vec(f.body.shownPitch() / unit, f.body.shownRoll() / unit, f.body.yaw / unit), 2, TRUE);
+    ENTITY::SET_ENTITY_ANGULAR_VELOCITY(car, game::vec(0.f, 0.f, 0.f));
+    ENTITY::SET_ENTITY_VELOCITY(car, gv(v));
+    f.sentBefore = f.sent;
+    f.sent = v;
 }
 
 // ---- Nuke the Waypoint ----
@@ -434,30 +563,39 @@ bool waves(float* high, float* low, int* spots) {
 }
 std::vector<std::string> names(const char* const* first, size_t n) { return std::vector<std::string>(first, first + n); }
 }  // namespace
+void nocatBring(const Vehicle& v) { bring(v); }  // My Garage: the car itself, not a second one
+bool nocatModelNear(const Vector3& at, uint64_t key, float within) {  // one of that model is standing there
+    static Entity all[1024];
+    const int n = std::clamp(nocatAll(1, all, 1024), 0, 1024);
+    for (int i = 0; i < n; ++i) if (game::exists(all[i]) && game::modelOf(all[i]) == key && game::dist(game::coords(all[i]), at) <= within) return true;
+    return false;
+}
 
 int buildVehicleMenu() {
     const int id = ui::create("Car Controls", "nocat_car_controls");
     ui::get(id)
-        .action("Engine On", "Starts the engine of the car you're in, or your last one if it's near.", [] { engine(true); })
-        .action("Engine Off", "Stops the engine. It stays off until Engine On.", [] { engine(false); })
+        .toggle("Engine", &g_engineOn, "The engine of the car you're in, or your last one if it's near. Off, it stays off until you switch it on here.", [] { engine(g_engineOn); g_syncNext = util::now() + 1.0; })
+        .noSave()
         .list("Lights", &g_lights, {"Normal", "Off", "On"}, "Headlights of the car you're in. Normal: the game decides.",
               [] { if (g_lights && !need(kLights, "Lights")) g_lights = 0; })
         .noSave()
         .toggle("Hazard Lights", &g_hazard, "Both indicators blink.", needs(kIndicators, &g_hazard, "Hazard Lights"))
         .noSave()
-        .action("Open All Doors", "Every door, the hood and the trunk.", [] { openAll(); })
-        .action("Close All Doors", "Shuts them all.", [] { closeAll(); })
+        .toggle("All Doors Open", &g_doorsOpen, "Every door, the hood and the trunk. Off shuts them all.", [] { if (g_doorsOpen) openAll(); else closeAll(); g_syncNext = util::now() + 2.5; })
+        .noSave()
         .list("Which Door", &g_door, names(kDoorNames, kDoors), "The door the next row opens or closes.")
         .noSave()
         .action("Open / Close That Door", "Opens it, or shuts it if it's open.", [] { oneDoor(); })
         .action("Break Doors Off", "Every door falls off. Instant Repair puts them back.", [] { breakAll(); })
-        .action("Lock", "Locks the car you're in, or your last one if it's near.", [] { lock(true); })
-        .action("Unlock", "Unlocks it.", [] { lock(false); })
+        .toggle("Locked", &g_locked, "Locks the car you're in, or your last one if it's near. Off unlocks it.", [] { lock(g_locked); g_syncNext = util::now() + 1.0; })
+        .noSave()
         .action("Wash", "Takes the dirt off.", [] { dirt(false); })
         .action("Make Filthy", "As dirty as it gets.", [] { dirt(true); })
         .toggle("Invisible Vehicle", &g_invisible, "Nobody sees the car you're in. It shows again when you get out.")
         .noSave()
-        .toggle("Flying Car", &g_fly, "Gas flies where you look, brake slows and reverses. Space / Ctrl or RB / LB: up and down. Off, it falls.")
+        .toggle("Flying Car", &g_fly, "Drive, then press RB twice to lift off. The left stick flies it, RT and LT are gas and brake, RB / LB go up and down.", [] {
+            if (g_fly) util::toast("%s", ui::padWords("Press RB twice in a car to lift off").c_str());
+        })
         .noSave()
         .real("Flying Speed", &g_flyMax, 10.f, 150.f, 10.f, "%.0f m/s", "The fastest the Flying Car goes.")
         .action("Get Into Nearest Vehicle", "Puts you in the closest one with a free seat, within 150 m.", [] {
@@ -510,6 +648,7 @@ int buildWorldMenu() {
 
 void tick(double now) {
     if (now >= g_nextLast) { g_nextLast = now + 0.25; noteCar(sitting()); }
+    syncSwitches(now);
     if (g_lights || g_lightsSet || g_hazard || g_hazardCar.valid() || g_invisible || g_hiddenCar.valid() || g_fly || g_flyCar.valid()) {
         const Vehicle car = sitting();
         lookTick(now, car);
@@ -535,6 +674,9 @@ void off() {
     g_worldNext = 0;
     worldTick(util::now());
 }
+bool cityDark() { return g_dark; }  // City Lights Out: for the zombies' storm, when it ends
+
+bool flyingCar() { return g_flyCar.valid(); }
 
 // What the game itself says about the thing a row changes. Engine, lights, hazards, dirt, lightning, trains, boats and the
 // city's lights: there's no native that tells, so false.
@@ -543,7 +685,7 @@ bool check(const char* label, std::string* what) {
     const Ped me = game::me();
     if (!what || !game::exists(me)) return false;
     const auto any = [&](std::initializer_list<const char*> l) { for (const char* c : l) if (s == c) return true; return false; };
-    if (any({"Open All Doors", "Close All Doors", "Open / Close That Door", "Break Doors Off"})) {
+    if (any({"All Doors Open", "Open / Close That Door", "Break Doors Off"})) {
         const bool broke = s == "Break Doors Off";
         const Vehicle v = target(false);
         if (!v.valid() || !game::nativeOk(broke ? kDoorIsBroken : kDoorIsOpen)) return false;
@@ -553,7 +695,7 @@ bool check(const char* label, std::string* what) {
         *what = std::string(broke ? "doors off: " : "doors fully open: ") + (list.empty() ? "none" : list);
         return true;
     }
-    if (any({"Lock", "Unlock"})) {
+    if (any({"Locked"})) {
         const Vehicle v = target(false);
         if (!v.valid() || !game::nativeOk(kLockGet)) return false;
         *what = util::fmt("lock status %d", VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS(v));
@@ -568,7 +710,7 @@ bool check(const char* label, std::string* what) {
     if (s == "Flying Car") {
         const Vehicle v = sitting();
         if (!v.valid()) return false;
-        *what = util::fmt("%s, height %.1f, %.1f m/s", yes(ENTITY::IS_ENTITY_IN_AIR(v)) ? "in the air" : "on the ground", game::coords(v).z, ENTITY::GET_ENTITY_SPEED(v));
+        *what = util::fmt("%s, height %.1f, %.1f m/s", g_flyCar.valid() ? "flying" : yes(ENTITY::IS_ENTITY_IN_AIR(v)) ? "in the air" : "on the ground", game::coords(v).z, ENTITY::GET_ENTITY_SPEED(v));
         return true;
     }
     if (any({"Get Into Nearest Vehicle", "Get Into Last Vehicle"})) {

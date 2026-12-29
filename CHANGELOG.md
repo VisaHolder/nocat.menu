@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.4 - 29 December 2026
+
+**The look**
+- New look: one flat panel with new icons and a picture at the top. Four colours, a side and a size, as before.
+- The hints and the texts name the buttons of the controller you used last (Xbox, PlayStation, Switch) or the keys.
+- The Phone style is gone.
+- Many rows moved, so that things that belong together are on one page. Search All finds them, and favourites still work.
+
+**New pages**
+- Fun: powers, guns, crazy cars, disasters, crowd and battles, game modes, pets. It takes the place of Sandbox.
+- Quality of Life: Load Where You Saved, Faster Start, Mute When Tabbed Out, Stay Clean, Slow Health Regen, Hide Weapons You Carry, Compare Guns, Leave the Engine Running, Keep Music Playing, controller rumble, the minimap, looting and hunting.
+- Car Menu: everything for your car in one place.
+
+**New on Fun**
+- Zombie World: the world loads again behind a loading screen, dark, in thick fog, with a street lamp on here and there. Zombies walk about on their own and attack once they see or hear you, with the game's own zombie attacks, and a hit makes you stagger. Now and then a horde passes. You choose how many there are, how many run, the mood, the fog, the city lights and whether there are survivors. Your guns and the menu's settings stay as they are. Missions, events and saves wait until you end it, and then you are back where you were.
+- Zombie City: the city of the game's own zombie arcade game, far out over the sea. Zombie City Arrival picks the streets, a garage or a roof. The game saves nothing until you leave. Single player only, like Zombie World.
+- Game modes: Street Races, Wave Survival, Zombies, Fist Fights, Beach Landing, Whole City Hates You, Get Hit by Cars, Demolition Derby, Gang Against Police, Rolling Ball, Speed Bomb, Ride Swap.
+- Super Strength, Midas Touch, Traffic Plow, Bumper Cars, a drone you can fly.
+- Metal UFO: a steel saucer with a glass dome. The game's own ship is still there.
+
+**New for cars**
+- Stance: looks to try on, height, camber, track width and wheel size. Extreme Stance goes further.
+- Air Suspension, hydraulics and springs.
+- Drifting: Drift Power, Drift Score, Drift Camera.
+- Engine Swap and Drive Type, Weight, Gear Length, Brake Balance, Custom Horn, and a Dyno that measures power and torque.
+- Mod Shop: each part shows on your car as you scroll. Going back puts the old one on again.
+- My Garage: your saved car turns in 3D beside the menu.
+- Bike Tricks, Drag Wheelies, Air Stunts, Realistic Crashes, trains.
+
+**New elsewhere**
+- Turn-by-turn directions, Route Arrows, Street Names, collectibles as pins on the map.
+- Real Snow, Hurricane, City Look, Stop Time Except You.
+- Photo Look, Photo Poses, Camera Tracks, Bodycam, Look Into Corners.
+- Ambulance When You Die, Real Wounds, Knock Out, Don't Kill, Hit Markers, Damage Protection.
+- Radio Wheel.
+- Picture: No Bloom, No Lens Flare, No Motion Blur, No Depth of Field, No Kill Flash, beside No Dark Edges and the other filters. They hold in every frame now.
+- Heat: Police Remember Clothes, Looks and Vehicle. Off stays off, for every later search too.
+- Controllers: PS4, PS5 and Switch pads of other makes, wired Switch pads and Joy-Cons.
+- Italian and Korean.
+
+**Changed**
+- Flying Car: press RB twice while you drive to lift off. The left stick flies it, RT and LT are gas and brake, RB and LB go up and down.
+- UFO: the left stick flies it, RT boosts, LT brakes, RB and LB go up and down.
+- Street War, Riot Mode and Zombie Brawl: people are real enemies of each other now and take their guns out.
+- Smoother Noclip and freecam. Auto Drive keeps to the speed limit of the road.
+- Tank Mode, Traffic Plow and Bumper Cars work on bikes too.
+- No AFK Camera: the slow view no longer flashes up now and then.
+- Clear Heat also ends searches it missed before.
+- Reveal Map says clearly that it needs a second press.
+- A pad that Steam or the launcher shows a second time no longer presses twice.
+- Based on Kerosene 0.14.5.
+
 ## 0.3 - 19 December 2026
 
 **New**

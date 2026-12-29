@@ -22,11 +22,13 @@ constexpr int kTopRegular = 3;
 constexpr int kRewardPerLevel = 10;
 // The character attributes the Fitness app's rewards land on (character attribute natives, either lead, in play or not).
 struct Fitness {
-    int maxHealth = -1, maxStamina = -1, muscle = -1, weight = -1;  // -1: not known
+    int maxHealth = -1, maxStamina = -1, maxFocus = -1, muscle = -1, weight = -1;  // -1: not known
 };
 unsigned ready(double now, unsigned wanted);
 bool read(int who, Skill skill, Value &result);
 bool write(int who, Skill skill, Value desired);
 bool fitness(int who, Fitness &out);  // false when the game gives no character attributes for `who`
+// Called on the menu fiber using the same verified story bindings as the training locks.
+void maintainNutrition(double now, int who, unsigned mask);
 void forgetLocation();
 } // namespace training

@@ -6,6 +6,8 @@
 #include <string>
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
 namespace nocat::extrasn2 { bool flyingUfo(); }
+namespace nativeWardrobe { bool nocatShopUp(); }
+namespace ui { void hudPrompt(const std::string& keys, const std::string& what); }
 namespace nocat::nearcar {
 namespace {
 bool g_on = true, g_auto = false;
@@ -13,7 +15,7 @@ int g_key = 0;
 const char* const kNames[] = {"U", "F11", "K", "J", "H"};
 const int kKeys[] = {'U', VK_F11, 'K', 'J', 'H'};
 enum What { kNothing, kFlip, kUnlock, kTracker };
-const char* const kText[] = {"", "Flip it back over", "Unlock it", "Remove the tracker"};
+const char* const kText[] = {"", "Flip Vehicle Upright", "Unlock Vehicle", "Remove Tracker"};  // a row of the menu: named as its rows are
 Vehicle g_car;
 What g_what = kNothing;
 bool upsideDown(const Vehicle& v) { return game::offset(v, 0.f, 0.f, 1.f).z - game::coords(v).z < 0.35f && ENTITY::GET_ENTITY_SPEED(v) < 3.f; }
@@ -41,6 +43,8 @@ bool held() {
     return util::padState(&p) && (p.buttons & 0x0100) && (p.buttons & 0x0008);  // LB + D-pad right
 }
 }  // namespace
+int padCombo() { return g_on && g_what != kNothing ? 0x0100 | 0x0008 : 0; }  // while something is offered, its buttons are kept from the game (ui.cpp)
+bool padTaken(int combo) { return g_on && combo == (0x0100 | 0x0008); }
 void tick(double now) {
     static double s_next = 0;
     static bool s_was = false;
@@ -75,20 +79,14 @@ void tick(double now) {
     s_was = down;
     if (g_what == kNothing || ui::hidden()) return;
     util::Pad p{};
-    const bool pad = util::padState(&p);
+    const bool pad = util::padState(&p) && ui::padHints();
     static const char* const kPad[] = {"LB + D-PAD RIGHT", "L1 + D-PAD RIGHT", "L + D-PAD RIGHT"};
     const std::string key = pad ? kPad[std::clamp(util::padFamily(), 0, 2)] : kNames[std::clamp(g_key, 0, 4)], text = kText[g_what];
-    const float a = std::max(0.5f, ui::winAspect()), size = 0.021f, letter = size * 0.56f / a, gap = 0.014f / a, h = 0.048f;
-    const float kw = float(key.size()) * letter + gap * 1.6f, w = kw + float(text.size()) * letter * 0.92f + gap * 3.2f, x = 0.985f - w, y = 0.52f;
-    ui::rect(x, y, w, h, 0x0A0A0DE6);
-    ui::rect(x, y, 0.004f / a, h, 0xFF2D85FF);
-    ui::rect(x + gap, y + 0.008f, kw, h - 0.016f, 0xFFFFFFFF);
-    ui::text(key, x + gap + kw * 0.5f, y + h * 0.5f, size, 0x111111FF, 1);
-    ui::text(text, x + gap * 2.f + kw, y + h * 0.5f, size, 0xFFFFFFFF, 0);
+    if (!nativeWardrobe::nocatShopUp()) ui::hudPrompt(key, text);
 }
 void rows(ui::Menu& m) {
     m.toggle("Car Prompts", &g_on, "Next to a car or in it, the edge of the screen offers what it needs: flip it over, unlock it or remove its tracker.")
-        .list("Car Prompt Key", &g_key, {"U", "F11", "K", "J", "H"}, "The key that does it. On a controller it's LB and D-pad right together.")
+        .list("Car Prompt Key", &g_key, {"U", "F11", "K", "J", "H"}, "The key that does it. On a controller it's LB and {Right} together.")
         .toggle("Car Prompts by Themselves", &g_auto, "Doesn't ask: locked cars next to you unlock, and a car you get into is flipped over or loses its tracker.");
 }
 }  // namespace nocat::nearcar

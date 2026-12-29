@@ -78,7 +78,7 @@ struct Button {
             *this = {};
             return false;
         }
-        const bool held = (pressed || down) && t - since >= 300;
+        const bool held = (pressed || down) && t - since >= 900;
         if (held) passed = true;
         const bool tap = down && !pressed && !passed && pressedRole == role;
         mask = !passed;

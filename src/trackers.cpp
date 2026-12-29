@@ -59,7 +59,7 @@ std::string prettyOf(const Vehicle& v) {
 }
 
 void removeAll(const Vehicle& v, uint32_t seen) {
-    if (!game::exists(v) || !game::nativeOk(kRemovePart)) return;
+    if (!game::exists(v) || !game::nativeOk(kRemovePart) || vpresets::unmoddable(v)) return;
     if (seen && !isTrackerItem(seen) && seen != kSlot) vh::invoke<void>(kRemovePart, v, uint64_t(seen));  // what the slot held
     for (uint32_t item : kItems) vh::invoke<void>(kRemovePart, v, uint64_t(item));
     vh::invoke<void>(kRemovePart, v, uint64_t(kSlot));
@@ -99,6 +99,7 @@ Look look(const Vehicle& v) {
     if (!r.item)
         for (uint32_t i : vpresets::items(v))
             if (isTrackerItem(i)) { r.known = true; r.item = i; r.fromItems = true; break; }
+    if (!r.known) r.known = vpresets::unmoddable(v);  // it can't hold a tracker
     return r;
 }
 
@@ -115,6 +116,11 @@ void watch(const Vehicle& v, bool fixedVersion, const std::string& label, bool l
 }
 
 bool& enabled() { return g_on; }
+bool nocatIsTracker(uint32_t item) { return isTrackerItem(item) || item == kSlot; }
+bool nocatSettling(const Vehicle& v) {
+    for (const Job& j : g_jobs) if (j.v == v && j.step < 2) return true;
+    return false;
+}
 
 void tick(double now) {
     for (size_t i = 0; i < g_jobs.size();) {

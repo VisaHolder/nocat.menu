@@ -25,6 +25,8 @@
 // Translations (0.10.0): weather names in the selected language, by xuanwoa (github.com/xuanwoa, pull request #15).
 #include "kerosene.h"
 #include "version.h"
+namespace nocat::ported_snow { bool day(int falling, int ground); bool isOn(); void off(); }  // ported/ported_snow.cpp
+namespace nocat::ported_power { bool nightPicture(); }  // ported/ported_power.cpp
 #include <algorithm>
 
 namespace weather {
@@ -88,6 +90,9 @@ uint32_t g_seen = 0;      // the type the game reports for it
 uint32_t g_gameHash = 0;  // the game's own weather when Kerosene first took over (it's in the cycle)
 double g_check = 0;
 int g_reapplied = 0;
+bool g_storm = false;     // Hurricane (ported/ported_storm_sky.inl) has the weather
+uint32_t g_stormWas = 0;  // a weather some script had forced before it
+uint32_t g_stormAsk = 0, g_stormSeen = 0;  // its own: asked for, and as the game reports it
 
 // Our script timecycle modifier: its hash, strength and the index the game gave it.
 uint32_t g_tcHash = 0;
@@ -119,7 +124,7 @@ void setFrozen(bool on) {
 
 // ---- the script timecycle modifier (Rain, Snow) ----
 void tcApply(float seconds) {
-    if (!g_tcHash || !game::nativeOk(kTcTransition)) return;
+    if (!g_tcHash || !game::nativeOk(kTcTransition) || nocat::ported_power::nightPicture()) return;
     vh::invoke<void>(kTcTransition, g_tcHash, seconds);
     GRAPHICS::SET_TIMECYCLE_MODIFIER_STRENGTH(g_tcStrength);
     g_tcIndex = GRAPHICS::GET_TIMECYCLE_MODIFIER_INDEX();
@@ -460,7 +465,8 @@ int indexOf(const char* id) {
 void apply(int i) {
     if (i < 0 || i >= kTypeCount) return;
     const uint32_t before = MISC::GET_NEXT_WEATHER_TYPE_HASH_NAME();
-    if (g_cur < 0) g_gameHash = before;  // the game's own weather, to hand back to later
+    if (g_storm) g_storm = false;  // one picked during a Hurricane: this one stays, and the storm has kept the game's own
+    else if (g_cur < 0) g_gameHash = before;  // the game's own weather, to hand back to later
     g_cur = i;
     g_hash = util::joaat(kTypes[i].id);
     g_seen = 0;
@@ -484,6 +490,7 @@ void apply(int i) {
 
 // The weather back to the game's (not rain, wind or snow).
 void releaseWeather() {
+    g_storm = false;
     g_keep = false;
     g_cur = -1;
     setFrozen(false);
@@ -560,6 +567,13 @@ void snowOn(int level) {
     else if (g_wind == 5) { g_wind = 0; MISC::SET_WIND_SPEED(-1.0f); }
 }
 
+void snowDay(int falling, bool grey) {
+    if (g_snow) snowOff();
+    if (!nocat::ported_snow::day(falling, 100)) return;
+    if (const int w = indexOf("am_overcast"); grey && w >= 0 && g_cur != w) apply(w);
+}
+
+void windBack() { MISC::SET_WIND_SPEED(g_wind > 0 && g_wind < int(sizeof kWind / sizeof kWind[0]) ? kWind[g_wind] : -1.f); }  // the Wind row's own again
 void setRain(int i) {
     if (i < 0 || i >= int(sizeof kRainMods / sizeof kRainMods[0])) return;
     if (g_snow) snowOff();
@@ -569,6 +583,7 @@ void setRain(int i) {
 }
 
 void backToNormal() {
+    if (nocat::ported_snow::isOn()) nocat::ported_snow::off();
     if (g_snow) snowOff();
     if (g_groundSel || g_groundNow) { g_groundSel = 0; groundUpdate(); }
     tcClear();
@@ -648,10 +663,49 @@ void dumpTypes() {
     if (!line.empty()) util::log("weather dump: types %s", line.c_str());
 }
 
-bool owned() { return g_cur >= 0 || g_keep || g_snow; }
+void stormSet(uint32_t hash, float seconds) {
+    g_stormAsk = hash;
+    setFrozen(false);
+    if (game::nativeOk(kSetWeather)) vh::invoke<void>(kSetWeather, hash, 1, 1, 1, seconds, 1, 0);  // over that time, and it stays
+    if (g_tcHash) tcApply(0.5f);
+}
+void stormStep(const char* id, float seconds) {
+    if (!g_storm) {
+        g_storm = true;
+        g_stormSeen = 0;
+        g_stormWas = g_cur < 0 ? forcedPersist() : 0;
+        if (g_cur < 0) g_gameHash = MISC::GET_NEXT_WEATHER_TYPE_HASH_NAME();
+    }
+    stormSet(util::joaat(id), seconds);
+}
+void stormCalm(float seconds) { if (g_storm) stormSet(g_cur >= 0 ? g_hash : g_stormWas ? g_stormWas : g_gameHash, seconds); }
+void stormLook() { if (g_storm) g_stormSeen = forcedPersist(); }
+void stormDone() {
+    if (!g_storm) return;
+    g_storm = false;
+    if (g_cur >= 0) {
+        g_seen = 0;
+        force(true);
+        if (g_keep) setFrozen(true);
+        g_check = util::now() + 0.5;
+    } else if (const uint32_t p = forcedPersist(); p && p != g_stormSeen && p != g_stormAsk) {
+        util::log("weather: a script has taken it since (0x%08X): left alone", p);
+        g_gameHash = 0;
+    } else {
+        releaseWeather();
+        if (g_stormWas && game::nativeOk(kSetWeather)) vh::invoke<void>(kSetWeather, g_stormWas, 1, 1, 0, 0.0f, 2, 0);
+    }
+    if (g_tcHash) tcApply(0.5f);
+}
+bool storming() { return g_storm; }
+bool stormTaken() { return g_cur < 0 && forcedPersist() == util::joaat("am_thunder"); }  // Whole City Hates You's own
+bool rainPicked() { return g_rain > 0; }
+bool snowPicked() { return g_snow > 0; }
+
+bool owned() { return g_storm || g_cur >= 0 || g_keep || g_snow; }
 
 void reset() {
-    if (g_cur >= 0 || g_keep || g_rain || g_wind || g_snow || g_tcHash || g_groundSel || g_groundNow) backToNormal();
+    if (g_storm || g_cur >= 0 || g_keep || g_rain || g_wind || g_snow || g_tcHash || g_groundSel || g_groundNow) backToNormal();
 }
 
 // Lab (0.13.0): the fallen snow settings, one field of them, and Snow on the Ground by number.
@@ -804,43 +858,11 @@ void addItems(int menu) {
               "Wind speed: trees, flags, waves. Weather Decides hands it back.",
               [] { MISC::SET_WIND_SPEED(kWind[g_wind]); });
     ui::Menu& m = ui::get(menu);
-    if (!kGroundBuiltIn) {  // a release build: Snow and Snow Day as 0.12.1 had them
-        m.list("Snow", &g_snowSel, snowNames,
-               "GTA VI has no falling snow, so this uses its hail effect (white flakes) on a rainy sky, with snow on "
-               "cars and grass. Off restores the weather.",
-               [] { if (g_snowSel) snowOn(g_snowSel); else snowOff(); })
-            .exp()
-            .action("Snow Day", "Heavy snow, straight away.", [] { snowOn(4); })
-            .exp();
-    } else {
-    m.list("Snow", &g_snowSel, snowNames,
-              "Falling snow (the game's white hail flakes) on a snowy sky, with snow on the ground and cars. "
-              "Whiteout adds a gale. Off restores the weather.",
-              [] { if (g_snowSel) snowOn(g_snowSel); else snowOff(); })
+    // nocat.menu: the old Snow rows were hail on a rainy sky. Both rows now turn on Real Snow (ported_snow.cpp), whose page is further down.
+    m.action("Snow Day", "Heavy snow under a grey sky, white streets, and footprints where you walk.", [] { snowDay(100, true); })
         .exp()
-        .list("Snow on the Ground", &g_groundSel, std::vector<std::string>(std::begin(kGroundPicks), std::end(kGroundPicks)),
-              "The game's snow cover on the ground, roofs, trees and cars. Follow the Snow matches the Snow row; "
-              "Deep and Extreme reach farther. Builds up over a few seconds.",
-              [] { groundUpdate(); })
-        .exp()
-        .markNew("0.13.0")
-        .action("Snow Day", "Heavy snow, straight away, deep on the ground.", [] { snowOn(4); })
-        .exp()
-        .action("White Christmas", "A blanket of snow on everything to the horizon under light flurries.", [] {
-            g_groundSel = 5;  // Extreme
-            snowOn(1);
-        })
-        .exp()
-        .markNew("0.13.0")
-        .info("Snow Cover Settings", "Whether Kerosene has found the game's snow cover settings (looked for the "
-              "first time snow settles).", [] {
-            if (g_fallenState == 0 && g_groundNow <= 0) return i18n::tr("Not looked for yet");
-            fallenReady();
-            if (g_fallenState == 1) return i18n::tr(g_fallenChanged ? "Found: snow cover on" : "Found");
-            if (g_fallenState < 0) return snowOk() ? i18n::tr("Not found: winter season used") : i18n::tr("1.0.2.1 only");
-            return i18n::tr("Not made yet");
-        });
-    }
+        .action("White Christmas", "Everything white, with a few flakes in the air.", [] { snowDay(30, false); })
+        .exp();
     m.action("Lightning Strike", "A lightning flash and thunder, now.", [] { MISC::FORCE_LIGHTNING_FLASH(); })
         .action("Back to Normal Weather", "Hands the weather, rain, wind and snow back to the game.", [] { backToNormal(); })
         .info("Current Weather", "What the game shows now (previous -> next while it changes).", [] {
@@ -869,7 +891,7 @@ void tick(double now) {
         if (snowOk() && *g_snowLevel != g_levelNow) *g_snowLevel = g_levelNow;
         if (g_winterHeld) weatherfix::holdSeason(0);                // a loaded save put another season back
     }
-    if (g_tcHash && now >= g_tcCheck) {
+    if (g_tcHash && now >= g_tcCheck && !nocat::ported_power::nightPicture()) {
         g_tcCheck = now + 2.0;
         const int idx = GRAPHICS::GET_TIMECYCLE_MODIFIER_INDEX();
         if (idx != g_tcIndex) {
@@ -878,7 +900,7 @@ void tick(double now) {
                 util::log("weather: timecycle module 0x%08X put back (was index %d, now %d)", g_tcHash, idx, g_tcIndex);
         }
     }
-    if (g_cur < 0 || !g_keep || now < g_check) return;
+    if (g_storm || g_cur < 0 || !g_keep || now < g_check) return;
     g_check = now + 0.5;
     const uint32_t prev = MISC::GET_PREV_WEATHER_TYPE_HASH_NAME(), next = MISC::GET_NEXT_WEATHER_TYPE_HASH_NAME();
     if (!g_seen && prev == next && next) g_seen = next;
@@ -888,5 +910,32 @@ void tick(double now) {
     setFrozen(true);
     if (++g_reapplied <= 20 || g_reapplied % 100 == 0)
         util::log("weather: kept %s: the game had 0x%08X -> 0x%08X, put back (%d)", kTypes[g_cur].label, prev, next, g_reapplied);
+}
+}  // namespace weather
+
+namespace weather {
+bool nocatHeld() { return forcedPersist() != 0; }
+bool nocatWind() { return g_wind != 0; }  // the Wind row, or a storm's
+bool nocatTaken(uint32_t mine) { return g_storm ? g_stormAsk != mine : g_cur >= 0 || g_snow; }  // a weather you picked, a Hurricane, the snow
+void nocatSkyNow(const char* id) {  // as force() does it, for the storm's own weather: at once, with the clouds
+    if (!g_storm) stormStep(id, 0.5f);
+    g_stormAsk = util::joaat(id);
+    setFrozen(false);
+    if (game::nativeOk(kSetWeather)) vh::invoke<void>(kSetWeather, g_stormAsk, 1, 1, 0, 0.0f, 2, 0);
+    if (g_tcHash) tcApply(0.5f);
+}
+uint32_t g_nocatKept = 0;
+// Is what holds the sky only somebody's "the weather from before" (Zombie World's, the zombie city's)? That one, else 0: it makes room, a Hurricane doesn't.
+uint32_t nocatKept() { return g_storm && g_stormAsk == g_nocatKept ? g_nocatKept : 0; }
+// The weather from before Zombie World, held until stormDone(): then the game's cycle goes on from it. Script thread.
+void nocatKeepSky(uint32_t was, float seconds) {
+    if (g_cur >= 0 || g_snow || !was) return;
+    g_storm = true;
+    g_gameHash = g_nocatKept = was, g_stormWas = 0, g_stormSeen = 0;
+    if (seconds > 0.f) return stormSet(was, seconds);
+    g_stormAsk = was;
+    setFrozen(false);
+    if (game::nativeOk(kSetWeather)) vh::invoke<void>(kSetWeather, was, 1, 1, 0, 0.0f, 2, 0);
+    if (g_tcHash) tcApply(0.5f);
 }
 }  // namespace weather

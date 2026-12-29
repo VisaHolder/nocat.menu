@@ -1,0 +1,10 @@
+Every controller (src/pads.cpp, src/util.cpp, src/ui.cpp, ported_allpads.h, ported_allpads.cpp).
+
+Our own code. The vendor and product numbers of the pads, which report each make sends, the wired Switch pads' short report and the bit by which the DualShock 4's wireless adapter says that no pad is on it are facts looked up in SDL's sources; no code was copied.
+
+====================================================================================================
+Simple DirectMedia Layer
+Files read: src/joystick/controller_list.h, src/joystick/hidapi/SDL_hidapi_ps4.c, SDL_hidapi_ps5.c, SDL_hidapi_switch.c, src/joystick/usb_ids.h
+URL:        https://github.com/libsdl-org/SDL
+License:    zlib
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>

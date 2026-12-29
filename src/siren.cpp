@@ -4,8 +4,9 @@
 // How the game does it (found in game on 1.0.2.1 under larp, 2026-12-10, research\vehicles\NOTES.md):
 //   - a police car is the plain model with a police preset; its siren isn't a native (none in this build sets it, and the
 //     horn turning a police car's siren on and off calls no script native: traced), it comes with its parts;
-//   - four parts every police preset shares (4FD248B1, E98F6CA0, ECEABCD5, 8B99F1D5, no known names) are the siren: put
-//     on a plain off-road car with the game's own add routine (vmods::addPart, no kit check), its horn ran a siren, and
+//   - parts every police preset shares (4FD248B1, E98F6CA0, ECEABCD5, and 8B99F1D5, Plate 6, a licence plate that 0.12.1
+//     leaves alone) are the siren: put on a plain off-road car with the game's own add routine (vmods::addPart, no kit
+//     check), its horn ran a siren, and
 //     its look didn't change (the lightbar, livery and the rest are other parts). Also on a sedan and a motorbike.
 // addPart takes the game's item definition, not the hash. Changes from #70:
 //   - the definitions are taken from the game's mod item catalog first (vmods::findItems: the one the paint list reads,
@@ -23,10 +24,33 @@
 
 namespace siren {
 
+namespace {
+// The siren: three of the four parts every police preset shares. By data\vehicle_parts.txt: Radio 1 (the siren's sound),
+// Police 1 (the siren) and Light 1 (its lights). The fourth, Plate 6 (8B99F1D5), is a licence plate: Police Siren no
+// longer puts it on and Remove Police Siren leaves it, so neither changes the car's plate (found in game, 2026-12-16).
+constexpr uint32_t kParts[] = {0x4FD248B1u, 0xE98F6CA0u, 0xECEABCD5u};
+constexpr int kCount = int(sizeof kParts / sizeof kParts[0]);
+}  // namespace
+
+namespace {
+// The pending removal checks (Remove Police Siren): one entry per vehicle whose removal is being confirmed, so a
+// second removal doesn't drop the first's check. Kept above the add worker so addTo() can cancel a stale check.
+struct Take { Vehicle v; double at = 0; bool retried = false; };
+std::vector<Take> g_takes;
+
+// Per-vehicle operation counter, bumped by every removal. An add reads it before its definition search and the
+// worker re-reads it after, so a removal the player made while the search ran is not undone by that add.
+struct OpBump { Vehicle v; unsigned n = 0; };
+std::vector<OpBump> g_bumps;
+unsigned& opSlot(const Vehicle& v) {
+    for (auto& b : g_bumps) if (b.v == v) return b.n;
+    g_bumps.push_back({v, 0});
+    return g_bumps.back().n;
+}
+}  // namespace
+
 #if defined(_WIN32) && defined(NOCAT_SEH)
 namespace {
-constexpr uint32_t kParts[] = {0x4FD248B1u, 0xE98F6CA0u, 0xECEABCD5u, 0x8B99F1D5u};
-constexpr int kCount = int(sizeof kParts / sizeof kParts[0]);
 constexpr uint32_t kHashOff = 0x20;
 constexpr uint64_t kTagAt8 = 0xFFFF;  // the low 16 bits of +0x08 of every item definition seen (the rest varies)
 constexpr size_t kChunk = 0x10000, kPerFrame = size_t(8) << 20;
@@ -95,7 +119,7 @@ bool fromCatalog(const std::vector<vmods::Part>& car) {
     return true;
 }
 
-// Looks for the four in [lo, hi), committed readable memory only. Worker fiber: waits a frame every 8 MB.
+// Looks for the three in [lo, hi), committed readable memory only. Worker fiber: waits a frame every 8 MB.
 void scanRange(uintptr_t lo, uintptr_t hi, std::vector<uint8_t>& buf, size_t& frame, size_t& total) {
     const DWORD readable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
                            PAGE_EXECUTE_WRITECOPY;
@@ -159,13 +183,15 @@ bool readCar(const Vehicle& v, vmods::Info* in, std::vector<vmods::Part>* parts)
     return game::exists(v) && vmods::inspect(v, in) && in->compC1E && vmods::parts(*in, parts);
 }
 
-void addTo(Vehicle v) {
+void addTo(Vehicle v, unsigned op) {
     vmods::Info in;
     std::vector<vmods::Part> now;
     if (!readCar(v, &in, &now)) return util::notify("Police Siren: can't read this vehicle's parts");
     if (!g_imageLo) {
         g_imageLo = reinterpret_cast<uint64_t>(getGameBase());
-        g_imageHi = g_imageLo + kImageSize;
+        uint32_t pe = 0, size = 0;  // this copy's own size, never less than 1.0.2.1's
+        if (!g_imageLo || !guardedCopy(&pe, g_imageLo + 0x3C, 4) || pe > 0x1000 || !guardedCopy(&size, g_imageLo + pe + 0x50, 4)) size = 0;
+        g_imageHi = g_imageLo + std::max<uint64_t>(size, kImageSize);
     }
     if (!haveAll()) {
         const double t0 = util::now();
@@ -180,14 +206,25 @@ void addTo(Vehicle v) {
         // The search waited frames: the car may be gone, or its parts changed. Read it again.
         if (!readCar(v, &in, &now)) return util::notify("Police Siren: the vehicle is gone");
     }
+    // A removal the player made while the search ran is newer than this add: don't refit over it.
+    if (opSlot(v) != op) return;
+    // A pending removal check for this vehicle would take off the siren this add puts on: cancel it. Only once the
+    // checks above have passed: an early return above leaves the check, so tick still retries that removal.
+    for (size_t i = 0; i < g_takes.size(); ) {
+        if (g_takes[i].v == v) g_takes.erase(g_takes.begin() + i);
+        else ++i;
+    }
+    // Count every fitted part up front, so the refusal notice below reports the true count wherever the game refuses.
     int added = 0, had = 0;
+    for (int i = 0; i < kCount; ++i)
+        for (const auto& f : now) if (f.hash == kParts[i]) ++had;
     for (int i = 0; i < kCount; ++i) {
         bool has = false;
         for (const auto& f : now) has = has || f.hash == kParts[i];
-        if (has) { ++had; continue; }
+        if (has) continue;
         if (!vmods::addPart(in, g_defs[i])) {
             util::log("siren: the game refused %08X after %d added", kParts[i], added);
-            return util::notify(i18n::tr("Police Siren: the game refused a part (%d of 4 on)").c_str(), had + added);
+            return util::notify(i18n::tr("Police Siren: the game refused a part (%d of 3 on)").c_str(), had + added);
         }
         ++added;
     }
@@ -202,12 +239,97 @@ void add(const Vehicle& v) {
     if (!supported()) return util::notify("Police Siren: needs game build 1.0.2.1");
     if (g_busy) return util::notify("Police Siren: a moment, still adding");
     g_busy = true;
-    if (!jobs::post("police siren", [v] { addTo(v); g_busy = false; })) g_busy = false;
+    const unsigned op = opSlot(v);
+    if (!jobs::post("police siren", [v, op] { addTo(v, op); g_busy = false; })) { g_busy = false; return; }
 }
 
 #else  // the simulator, and builds that aren't MSVC: no game memory to read
 bool supported() { return false; }
 void add(const Vehicle&) { util::notify("Police Siren: needs game build 1.0.2.1"); }
 #endif
+
+// ---- Remove Police Siren (0.12.1) -----------------------------------------------------------------------------------
+// The other way round: the siren, its sound and its lights (the parts Police Siren puts on) taken off with the game's
+// own remove-part native (the one Remove Tracker and the Mod Shop use; it takes the item's hash, so no definitions to find and no memory search). Nothing here needs the game's memory
+// beyond vmods::parts, so it runs in the simulator too. A police car's own siren, sound and lights are these same parts,
+// so they come off a real police car as well (its lightbar, livery, plate and the rest are other parts and stay).
+namespace {
+constexpr uint64_t kRemovePart = 0xBAF45734DD937C4Eull;  // (vehicle, item)
+constexpr double kCheckAfter = 0.4;                        // the Mod Shop checks a removal this long after it
+
+// Which of the siren parts the car has now (bit i: kParts[i]); false: its parts can't be read.
+bool onCar(const Vehicle& v, unsigned* mask) {
+    *mask = 0;
+    vmods::Info in;
+    std::vector<vmods::Part> now;
+    if (!game::exists(v) || !vmods::inspect(v, &in) || !in.compC1E || !vmods::parts(in, &now)) return false;
+    for (const auto& p : now)
+        for (int i = 0; i < kCount; ++i)
+            if (p.hash == kParts[i]) *mask |= 1u << i;
+    return true;
+}
+
+int bits(unsigned m) {
+    int n = 0;
+    for (; m; m >>= 1) n += int(m & 1u);
+    return n;
+}
+
+void takeOff(const Vehicle& v, unsigned mask) {
+    for (int i = 0; i < kCount; ++i)
+        if (mask & (1u << i)) vh::invoke<void>(kRemovePart, v, uint64_t(kParts[i]));
+}
+}  // namespace
+
+void remove(const Vehicle& v) {
+    if (!game::nativeOk(kRemovePart)) return util::notify("This game build doesn't have the mod item natives");
+    unsigned mask = 0;
+    if (!onCar(v, &mask))
+        return util::notify(supported() ? "Remove Police Siren: can't read this vehicle's parts"
+                                        : "Remove Police Siren: needs game build 1.0.2.1");
+    ++opSlot(v);  // a removal happened; any in-flight add for it is superseded
+    if (!mask) return util::notify("This vehicle has no siren to remove");
+    takeOff(v, mask);
+    util::log("siren: %d part(s) taken off, checking in %.1f s", bits(mask), kCheckAfter);
+    // One pending check per vehicle: a second removal refreshes it instead of queueing a duplicate that
+    // would post the same result notice twice.
+    bool pending = false;
+    for (auto& t : g_takes) if (t.v == v) { t.at = util::now() + kCheckAfter; t.retried = false; pending = true; }
+    if (!pending) g_takes.push_back({v, util::now() + kCheckAfter, false});
+}
+
+void tick(double now) {
+    for (size_t i = 0; i < g_takes.size(); ) {
+        const Vehicle v = g_takes[i].v;
+        if (now < g_takes[i].at) { ++i; continue; }
+        if (!game::exists(v)) { g_takes.erase(g_takes.begin() + i); continue; }
+        unsigned mask = 0;
+        if (!onCar(v, &mask)) {
+            if (!onCar(v, &mask)) {  // the read can fail transiently: try once more before giving up
+                g_takes.erase(g_takes.begin() + i);
+                util::log("siren: the parts can't be read to check the removal");
+                util::notify("Remove Police Siren: the result couldn't be confirmed");
+                continue;
+            }
+        }
+        if (!mask) {
+            const bool retried = g_takes[i].retried;
+            g_takes.erase(g_takes.begin() + i);
+            util::log("siren: all %d part(s) off%s", kCount, retried ? " (after a second try)" : "");
+            util::notify("Police siren removed: the horn is just a horn again");
+            continue;
+        }
+        if (!g_takes[i].retried) {  // a part the first call didn't take: once more
+            g_takes[i].retried = true;
+            g_takes[i].at = now + kCheckAfter;
+            takeOff(v, mask);
+            ++i;
+            continue;
+        }
+        g_takes.erase(g_takes.begin() + i);
+        util::log("siren: %d part(s) still on after two tries", bits(mask));
+        util::notify(i18n::tr("Remove Police Siren: %d of 3 parts wouldn't come off").c_str(), bits(mask));
+    }
+}
 
 }  // namespace siren

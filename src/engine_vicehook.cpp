@@ -92,7 +92,7 @@ bool groundZ(Vec3 at, float* z) { return game::groundZ(toVector3(at), z); }
 // a fault leaves that probe unanswered instead of taking the game down.
 namespace {
 constexpr uint64_t kInterior = 0xA89B909E4BE89767ull, kValidInterior = 0xA6086093FE83E4CEull,
-                   kRoomKey = 0x14AD5039F891B91Full, kInteriorScene = 0xAF04EFE13F20E9E6ull;
+                   kRoomKey = 0x14AD5039F891B91Full;
 }  // namespace
 bool inside(Inside* out) {
     Inside r;
@@ -125,16 +125,6 @@ bool inside(Inside* out) {
     } else {
         r.fallback = true;
     }
-    if (game::nativeOk(kInteriorScene)) {
-        KEROSENE_TRY {
-            r.scene = INTERIOR::IS_INTERIOR_SCENE(e) != FALSE ? 1 : 0;
-            r.nativeAnswered = true;
-        } KEROSENE_EXCEPT {
-            r.fallback = true;
-        }
-    } else {
-        r.fallback = true;
-    }
 
     const Vector3 p = game::coords(e);
     float gz = 0.f;
@@ -145,7 +135,7 @@ bool inside(Inside* out) {
     }
 
     if (!r.fallback) {
-        const int yes = (r.id > 0 && r.valid ? 1 : 0) + (r.room != 0 ? 1 : 0) + (r.scene != 0 ? 1 : 0);
+        const int yes = (r.id > 0 && r.valid ? 1 : 0) + (r.room != 0 ? 1 : 0);
         r.positive = yes >= 2;
     } else {
         r.positive = r.roof;
@@ -356,6 +346,11 @@ bool isDown(H p) {
 H vehicleUsing(H p) { return Hd(PED::GET_VEHICLE_PED_IS_USING(E(p), FALSE)); }
 // Killed peds are often left at 6-10 health and not flagged dead (see isDown); no ragdoll rule here, so a ped
 // knocked over but alive isn't counted.
+bool isOfficer(H p) {
+    constexpr uint64_t kCop = 0xCC532654BF7AE433ull;  // IS_PED_A_COP
+    static const bool s_known = nativeExists(kCop);
+    return s_known && PED::GET_PED_RELATIONSHIP_GROUP_HASH(E(p)) == 0xA49E591Cu && (vh::invoke<BOOL>(kCop, E(p)) & 0xFF) != 0;
+}
 bool isKilled(H p) {
     const int down = table().downHealth;
     // Health only for peds that have plenty to lose: a small animal's full health can be under the line.
@@ -523,6 +518,11 @@ void setIcon(int blip, uint32_t icon) {
     if (blip && icon) HUD::SET_BLIP_SPRITE(blip, icon, FALSE);
 }
 bool setScale(int blip, float scale) { return blip && HUD::SET_BLIP_SCALE(blip, scale) != FALSE; }
+bool removeModifier(int blip, uint32_t modifier) {
+    constexpr uint64_t kTake = 0xC2873E904FA62842ull;  // BLIP_REMOVE_MODIFIER
+    static const bool s_known = nativeExists(kTake);
+    return s_known && blip && modifier && (vh::invoke<BOOL>(kTake, blip, modifier) & 0xFF) != 0;
+}
 bool addModifier(int blip, uint32_t modifier) { return blip && modifier && MAP::BLIP_ADD_MODIFIER(blip, modifier) != FALSE; }
 // SET_BLIP_PRIORITY (0x028F05B3DB4CB0FA, 169 script calls): the handler only queues {blip, priority} for the map.
 void setPriority(int blip, int priority) {

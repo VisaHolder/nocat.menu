@@ -2,7 +2,54 @@
 // waits; the worker fiber (jobs.cpp) runs anything that has to wait for the game. Only one copy of Kerosene runs a
 // game (instance.cpp): any other copy's UI fiber waits in instance::waitForTurn and does nothing.
 #include "kerosene.h"
+namespace nocat::ported_zworld { void cover(double now); }  // Zombie World
+namespace nocat::ported_qol { int page(); }
+namespace nocat::ported_play { void install(); void tick(double now); }
+namespace nocat::ported_drive { void install(); void tick(double now); }
+namespace nocat::ported_modes { void install(); void tick(double now); }
+namespace nocat::ported_world { void install(); void tick(double now); }
+namespace nocat::ported_pins { void install(); void tick(double now); }
+namespace nocat::ported_trains { void install(); void tick(double now); }
+namespace nocat::ported_engines { void install(); void tick(double now); }
+namespace nocat::ported_fight { void install(); void tick(double now); }
+namespace nocat::ported_extra { void install(); void tick(double now); }
+namespace nocat::ported_photo { void install(); void tick(double now); }
+namespace nocat::ported_power { void install(); void tick(double now); }
+namespace nocat::ported_stance { void install(); void tick(double now); }
+namespace nocat::ported_radio { void install(); void tick(double now); }
+namespace nocat::ported_scene { void install(); void tick(double now); }
+namespace nocat::ported_snow { void install(); void tick(double now); }
+namespace nocat::ported_chaos { void install(); void tick(double now); }
+namespace nocat::ported_looks { void install(); void tick(double now); }
+namespace nocat::ported_wear { void install(); void tick(double now); }
+namespace nocat::ported_tune { void install(); void tick(double now); }
+namespace nocat::ported_stunts { void install(); void tick(double now); }
+namespace nocat::ported_rescue { void install(); void tick(double now); }
+namespace nocat::ported_people { void install(); void tick(double now); }
+namespace nocat::ported_route { void install(); void tick(double now); }
+namespace nocat::ported_screen { void install(); void tick(double now); }
+namespace nocat::ported_feel { void install(); void tick(double now); }
+namespace nocat::ported_storm { void install(); void tick(double now); }
+namespace nocat::ported_ball { void install(); void tick(double now); }
+namespace nocat::ported_flight { void install(); void tick(double now); }
+namespace nocat::ported_stunts2 { void install(); void tick(double now); }
+namespace nocat::ported_funbits { void install(); void tick(double now); }
+namespace nocat::ported_padhud { void install(); void tick(double now); }
+namespace nocat::ported_views { void install(); void tick(double now); }
+namespace nocat::ported_corefix { void install(); void tick(double now); }
+namespace nocat::ported_better { void install(); void tick(double now); }
+namespace nocat::ported_zworld { void install(); void tick(double now); }
+namespace nocat::ported_darkcity { void install(); void tick(double now); }
+namespace nocat::ported_zattack { void install(); void tick(double now); }
+namespace nocat::ported_zplace { void install(); void tick(double now); }
+namespace nocat::ported_heatfix { void install(); void tick(double now); }
+namespace nocat::ported_allpads { void install(); void tick(double now); }
+namespace nocat::ported_picture { void install(); void tick(double now); }
+namespace nocat::ported_tidy { void install(); void tick(double now); }
+namespace nocat::ported_mults { void install(); void tick(double now); }
+namespace nocat::ported_qol { void install(); void tick(double now); }
 namespace nocat::gearhint { void draw(double now); }
+namespace nocat::powershare { void tick(double now); }
 namespace nocat::wip { void hide(); }
 namespace nocat::extrasv { int buildVehicleMenu(); int buildWorldMenu(); void tick(double now); }
 namespace nocat::extrasn2 { int buildFunMenu(); int buildVisionMenu(); void tick(double now); }
@@ -13,10 +60,13 @@ namespace nocat::unlockall { int buildMenu(int itemsPage, int wardrobePage, int 
 namespace nocat::unlocks { void tick(double now); }
 namespace nocat::extrasn { int buildVisionMenu(); int buildRadioMenu(); void tick(double now); }
 namespace nocat::extrasu { int buildReplayMenu(); int buildRoadMenu(); int buildTrickMenu(); int buildPresetMenu(); void tick(double now); }
-namespace nocat::extrasm { int buildDrivingMenu(); int buildShowMenu(); int buildMoveMenu(); int buildCrowdMenu(); int buildTimeMenu(); void tick(double now); }
+namespace nocat::extrasm { int buildDrivingMenu(); void beltRow(ui::Menu& m); int buildShowMenu(); int buildMoveMenu(); int buildCrowdMenu(); int buildTimeMenu(); void tick(double now); }
 namespace nocat::extrasp { int buildPlayerMenu(); int buildWeaponMenu(); void tick(double now); }
+namespace nocat::carmenu { int build(); int root(); }
+namespace vsaved { void nocatPreviewTick(double now); int nocatPreviewShown(); }
 namespace nocat::camfov { void rows(ui::Menu& m); void tick(double now); void shutdown(); }
 namespace nocat { extern bool g_noIdleCam; void idleCamTick(double now); }
+#include "surface_grip.h"
 #include "drivetrain.h"
 
 #include <chrono>
@@ -108,6 +158,7 @@ void buildMenus() {
     WAIT(0);
     const int vehicleM = vehicles::buildOptions();
     WAIT(0);
+    const int radioM = music::buildMenu();
     const int locs = locations::buildMenu();
     const int teleportM = bookmarks::buildMenu();
     WAIT(0);
@@ -128,18 +179,24 @@ void buildMenus() {
     WAIT(0);
     ui::get(vehicleM).link("Car Controls", nocat::extrasv::buildVehicleMenu(), "Engine, lights, doors, hazards, locks, invisible and flying cars, and cars that come to you.");
     ui::get(worldM).link("Chaos & Extras", nocat::extrasv::buildWorldMenu(), "Nuke the waypoint, clear out everyone near, lightning, trains, boats, city lights and the sea.");
-    ui::get(vehicleM).link("Driving Extras", nocat::extrasm::buildDrivingMenu(), "Drift, horn boost, cruise control, seatbelt, driving on water and stunts.")
+    nocat::extrasm::beltRow(ui::get(vehicleM));
+    ui::get(vehicleM).link("Driving Extras", nocat::extrasm::buildDrivingMenu(), "Drift, horn boost, cruise control, driving on water and stunts.")
         .link("Car Show & Weapons", nocat::extrasm::buildShowMenu(), "Rainbow paint, underglow, guns and rockets on your car, mines and an EMP.");
     ui::get(sandboxM).link("More Fun", nocat::extrasn2::buildFunMenu(), "Hulk, chaos mode, pets, tsunami, flamethrower, lightning gun, abduction beam, a chauffeur and a SWAT helicopter.");
     ui::get(visualsM).link("More Vision", nocat::extrasn2::buildVisionMenu(), "Night vision, screen effects and loot ESP.");
     const int itemsM = items::buildMenu(), unlockM = nocat::unlockall::buildMenu(itemsM, wardrobeM, weaponsM, nocat::collect::buildMenu());
     nocat::wip::hide();
+    {  // nocat.menu: the car menu, right after Vehicle on the main menu
+        const int carM = nocat::carmenu::build();
+        ui::Menu& top = ui::get(0); top.link("Car Menu", carM, "Everything for your car on one page: spawn, Mod Shop, garage, repair, boost, tricks and the car HUD.");
+        for (size_t i = 0; i + 1 < top.items.size(); ++i) if (top.items[i].label == "Vehicle") { std::rotate(top.items.begin() + long(i) + 1, top.items.end() - 1, top.items.end()); break; }
+    }
     ui::get(worldM).link("Visions & Screen", nocat::extrasn::buildVisionMenu(), "Skipped cutscenes, the water level and interiors near you.");
     ui::get(vehicleM).link("Radio, Plate & Magnet", nocat::extrasn::buildRadioMenu(), "Tracks and stations, your own plate text, and cars that fly to you.");
     ui::get(creator).link("Replay & Ghost", nocat::extrasu::buildReplayMenu(), "Rewind the last seconds, film a replay, and race the ghost of your best lap.");
     ui::get(vehicleM).link("Convoy & Chase", nocat::extrasu::buildRoadMenu(), "Cars that follow you, a chase with levels, and traffic that gets out of the way.")
         .link("Stunts & Portals", nocat::extrasu::buildTrickMenu(), "Ramps, portals, slow motion on near misses, and your records.");
-    ui::get(worldM).link("Crowd & Battles", nocat::extrasm::buildCrowdMenu(), "Survival waves, street wars, air strikes, slippery roads and what everyone around you does.")
+    ui::get(worldM).link("Crowd & Battles", nocat::extrasm::buildCrowdMenu(), "Gangs that come for you, street wars, air strikes, slippery roads and what everyone around you does.")
         .link("Time & Screen", nocat::extrasm::buildTimeMenu(), "How long a day lasts, your PC's clock, screen tints and cinema bars.");
     ui::get(playerM).link("Getting Around", nocat::extrasm::buildMoveMenu(), "Grapple, skydive, through walls, onto roofs and slow motion while you aim.");
     ui::get(playerM).link("Player Extras", nocat::extrasp::buildPlayerMenu(), "Jetpack and other things the game never lets you do.");
@@ -192,8 +249,10 @@ void buildMenus() {
             .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
             .link("Vehicle", vehicleM, "Repair and flip, Auto Drive, mods (paint, presets, siren, nitrous), "
                   "performance, grip, vehicle jump, fuel and the speedometer.")
+            .link("Quality of Life", nocat::ported_qol::page(), "Load where you saved, no guns on your back, health that comes back slowly and other small things.")
+            .link("My Music", radioM, "Play the songs in your own music folder, in vehicles or everywhere.")
             .link("Teleport", teleportM, "The waypoint, Undo Last Teleport, 1,400+ named places, your saved locations, coordinates.")
-            .link("Unlock Everything", unlockM, "All cards, treasures, guns, clothes, skills and the map at once, or pick what you want.")
+            .link("Unlocks", unlockM, "Weapons, clothing, items, stats, the map and collectibles.")
             .link("Spawner", spawnerM, "Vehicles, peds and bodyguards, and anything by its hash.")
             .link("World", worldM, "Time and weather, clear the area, freeze traffic, riot mode, traffic and peds, gravity, "
                   "reveal the map.")
@@ -213,6 +272,50 @@ void buildMenus() {
         m.link("Settings", settingsM, "Appearance, language, hotkeys, Remember Options, NEW tags, experimental "
                "options, and turning everything off.");
     };
+    nocat::ported_play::install();
+    nocat::ported_drive::install();
+    nocat::ported_modes::install();
+    nocat::ported_world::install();
+    nocat::ported_pins::install();
+    nocat::ported_trains::install();
+    nocat::ported_engines::install();
+    nocat::ported_fight::install();
+    nocat::ported_extra::install();
+    nocat::ported_photo::install();
+    nocat::ported_power::install();
+    nocat::ported_stance::install();
+    nocat::ported_radio::install();
+    nocat::ported_scene::install();
+    nocat::ported_snow::install();
+    nocat::ported_chaos::install();
+    nocat::ported_looks::install();
+    nocat::ported_wear::install();
+    nocat::ported_tune::install();
+    nocat::ported_stunts::install();
+    nocat::ported_rescue::install();
+    nocat::ported_people::install();
+    nocat::ported_route::install();
+    nocat::ported_screen::install();
+    nocat::ported_feel::install();
+    nocat::ported_storm::install();
+    nocat::ported_ball::install();
+    nocat::ported_flight::install();
+    nocat::ported_stunts2::install();
+    nocat::ported_funbits::install();
+    nocat::ported_padhud::install();
+    nocat::ported_views::install();
+    nocat::ported_corefix::install();
+    nocat::ported_better::install();
+    nocat::ported_zworld::install();
+    nocat::ported_darkcity::install();
+    nocat::ported_zattack::install();
+    nocat::ported_zplace::install();
+    nocat::ported_heatfix::install();
+    nocat::ported_allpads::install();
+    nocat::ported_picture::install();
+    nocat::ported_tidy::install();
+    nocat::ported_mults::install();
+    nocat::ported_qol::install();
 }
 
 void uiMain() {
@@ -225,6 +328,7 @@ void uiMain() {
     started = true;
     instance::waitForTurn();  // another copy of Kerosene may already run this game: then nothing below runs
     player::initIndoorSprint(g_module);
+    surfaceGrip::init(g_module);
     srand(GetTickCount());
     settingsm::load();
     {
@@ -261,9 +365,6 @@ void uiMain() {
               ui::layerName(), key.c_str());
     if (ver != KEROSENE_GAME_BUILD)
         util::toast("Kerosene v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
-    else
-        util::toast("nocat: %s or P  /  %s", key.c_str(),
-                    ui::padComboName(ui::padCombo(ui::Hotkey::Menu)).c_str());
     wine::startup();  // Linux (0.12.1): Wine, Proton and Gamescope; nothing on Windows
 
     WAIT(0);
@@ -284,6 +385,28 @@ void uiMain() {
         if (!g_unloaded) {
             perf::frameStart();
             game::frameMe(true);
+            {
+                static bool s_said = false;
+                static double s_since = 0;
+                if (!s_said && !(int(now * 4) & 1)) {
+                    const bool playing = game::me().valid() && CAM::IS_GAMEPLAY_CAM_RENDERING() && CAM::IS_SCREEN_FADED_IN() && !(vh::invoke<int>(0x6F9A64F38E2B40A7ull) & 0xFF) && !(STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() & 0xFF) &&
+                                         !ENTITY::IS_ENTITY_DEAD(game::me()) && (PLAYER::IS_PLAYER_PLAYING(0) & 0xFF);
+                    if (!playing) s_since = 0;
+                    else if (s_since == 0) s_since = now;
+                    else if (now - s_since > 4.0) {  // in the world for a moment
+                        s_said = true;
+                        if (ui::isOpen()) {}  // they know
+                        else {
+                            util::Pad p{};
+                            const bool pad = util::padState(&p) && ui::padHints();
+                            std::string combo = ui::padComboName(ui::padCombo(ui::Hotkey::Menu));
+                            if (const size_t at = combo.rfind(" + Up"); at != std::string::npos) combo.replace(at, 5, " + D-PAD UP");
+                            const std::string key = ui::keyName(ui::hotkey(ui::Hotkey::Menu));
+                            util::toast("Press `%s` to open the menu", pad ? combo.c_str() : key.c_str());
+                        }
+                    }
+                }
+            }
             if (!recovered && game::me().valid()) {
                 freecam::recoverAfterReload();
                 noclip::recoverAfterReload();
@@ -327,6 +450,7 @@ void uiMain() {
             PERF("weapons::tick", weapons::tick(now));
             PERF("aimassist::tick", aimassist::tick(now));  // Aim Assist (0.12.1, selebate's #29): after the menu read this frame's keys
             PERF("vehicles::tick", vehicles::tick(now));
+            PERF("music::tick", music::tick(now));
             PERF("wardrobe::tick", wardrobe::tick(now));
             PERF("teleport::tick", teleport::tick(now));
             PERF("drive::tick", drive::tick(now));
@@ -349,7 +473,52 @@ void uiMain() {
             PERF("ported", nocat::ported::tick(now));
             PERF("nearcar", nocat::nearcar::tick(now));
             PERF("unlocks", nocat::unlocks::tick(now));
+            PERF("ported_play", nocat::ported_play::tick(now));
+            PERF("ported_drive", nocat::ported_drive::tick(now));
+            PERF("ported_modes", nocat::ported_modes::tick(now));
+            PERF("ported_world", nocat::ported_world::tick(now));
+            PERF("ported_pins", nocat::ported_pins::tick(now));
+            PERF("ported_trains", nocat::ported_trains::tick(now));
+            PERF("ported_engines", nocat::ported_engines::tick(now));
+            PERF("ported_fight", nocat::ported_fight::tick(now));
+            PERF("ported_extra", nocat::ported_extra::tick(now));
+            PERF("ported_photo", nocat::ported_photo::tick(now));
+            PERF("ported_power", nocat::ported_power::tick(now));
+            PERF("ported_stance", nocat::ported_stance::tick(now));
+            PERF("ported_radio", nocat::ported_radio::tick(now));
+            PERF("ported_scene", nocat::ported_scene::tick(now));
+            PERF("ported_snow", nocat::ported_snow::tick(now));
+            PERF("ported_chaos", nocat::ported_chaos::tick(now));
+            PERF("ported_looks", nocat::ported_looks::tick(now));
+            PERF("ported_wear", nocat::ported_wear::tick(now));
+            PERF("ported_tune", nocat::ported_tune::tick(now));
+            PERF("ported_stunts", nocat::ported_stunts::tick(now));
+            PERF("ported_rescue", nocat::ported_rescue::tick(now));
+            PERF("ported_people", nocat::ported_people::tick(now));
+            PERF("ported_route", nocat::ported_route::tick(now));
+            PERF("ported_screen", nocat::ported_screen::tick(now));
+            PERF("ported_feel", nocat::ported_feel::tick(now));
+            PERF("ported_storm", nocat::ported_storm::tick(now));
+            PERF("ported_ball", nocat::ported_ball::tick(now));
+            PERF("ported_flight", nocat::ported_flight::tick(now));
+            PERF("ported_stunts2", nocat::ported_stunts2::tick(now));
+            PERF("ported_funbits", nocat::ported_funbits::tick(now));
+            PERF("ported_padhud", nocat::ported_padhud::tick(now));
+            PERF("ported_views", nocat::ported_views::tick(now));
+            PERF("ported_corefix", nocat::ported_corefix::tick(now));
+            PERF("ported_better", nocat::ported_better::tick(now));
+            PERF("ported_zworld", nocat::ported_zworld::tick(now));
+            PERF("ported_darkcity", nocat::ported_darkcity::tick(now));
+            PERF("ported_zattack", nocat::ported_zattack::tick(now));
+            PERF("ported_zplace", nocat::ported_zplace::tick(now));
+            PERF("ported_heatfix", nocat::ported_heatfix::tick(now));
+            PERF("ported_allpads", nocat::ported_allpads::tick(now));
+            PERF("ported_picture", nocat::ported_picture::tick(now));
+            PERF("ported_tidy", nocat::ported_tidy::tick(now));
+            PERF("ported_mults", nocat::ported_mults::tick(now));
+            PERF("ported_qol", nocat::ported_qol::tick(now));
             PERF("sandbox::tick", sandbox::tick(now));  // Sandbox (0.12.0, Gamen0ut's #174)
+            PERF("powershare", nocat::powershare::tick(now));  // after the powers it tells of
             PERF("noclip::tick", noclip::tick(now, dt));
             PERF("animals::tick", animals::tick(now));
             PERF("freecam::tick", freecam::tick(now, dt));
@@ -359,6 +528,7 @@ void uiMain() {
             PERF("selftest::tick", selftest::tick(now));
             PERF("lab::tick", lab::tick(now));
             PERF("bodyshape::tick", bodyshape::tick(now));
+            PERF("skin::tick", skin::tick(now));
             PERF("addons::tick", addons::tick(now, dt));
             PERF("npc::drawHud", npc::drawHud());
             PERF("freecam::drawHud", freecam::drawHud());
@@ -368,9 +538,13 @@ void uiMain() {
             PERF("drive::draw", tachometer = drive::draw());
             nocat::gearhint::draw(now);
             if (!tachometer) PERF("speedometer::draw", speedometer::draw());
+            PERF("vpreview::drawPhone", vpreview::drawPhone(now));  // 0.14.2 (#257): the ScooterBros card
+            nocat::ported_zworld::cover(now);  // Zombie World's loading screen, over everything of the menu
             wine::frame(now, ui::takeDrew());  // Gamescope: the overlay's last picture cleared (#38)
             game::frameMe(false);
             perf::frameEnd(now);
+        } else {
+            vehicles::trackTankContactsWhileUnloaded();
         }
         WAIT(0);
     }
@@ -397,7 +571,12 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) drive::detach();  // #211: the gearbox back to its own values, the exhaust hooks off (no natives)
         pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
         bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
+        skin::shutdown(reserved != nullptr);  // the game's skin layer reader straight to the game again (no natives)
         restricted::shutdown(reserved != nullptr);  // No Restricted Areas: its stubs straight through, the game's bytes back (no natives)
+        barberfree::shutdown();   // the shops' prices back (no natives)
+        modshopArmour::close();   // the mod shop's own list of tabs back in the game (no natives)
+        nativeWardrobe::shutdown(reserved != nullptr);  // the next copy may take over an open menu (no natives)
+        nhook::shutdown();        // the shop menus' hooks out of the game's native handlers (no natives)
         spooner::shutdown();      // the game window's messages stop coming to this DLL (no natives)
         ui::shutdownInput();      // the same for the text boxes' key-message guard (0.13.0)
         weatherfix::shutdown();   // Fix Game Weather's three bytes back as the game has them (0.13.0)
@@ -409,8 +588,11 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         workshop::shutdown();     // the Workshop's download thread is told to stop (no natives)
         keyboardHandlerUnregister(ui::onKeyboard);
         scriptUnregister(module);
+        if (!reserved) vehicles::detachVehicleRuntime();
         instance::release();      // a copy that waits can take the game over (no natives)
         break;
     }
     return TRUE;
 }
+
+#include "../nocat/carmenu.inl"

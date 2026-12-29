@@ -18,11 +18,56 @@
 //                               them, else the latest), the other lead first so you end on the one you play (0.12.0:
 //                               or on the one Match Body swapped you away from, as before Kerosene).
 //   Reset Everything            the characters first, then the settings.
-// Kept: saved outfits, Saved NPCs, saved vehicles, places, loadouts, Saved Character Looks, Spawn by Hash's Recent and the
+// Kept: Skin's presets and skin.ini (it holds the characters' own skin, for Restore Original);
+// saved outfits, Saved NPCs, saved vehicles, places, loadouts, Saved Character Looks, Spawn by Hash's Recent and the
 // restore points: they're yours, not settings. The game's own progress (cash, training levels, story) is never set back.
 // Each action asks for a second press within 5 s. With a ViceHook that can't reload plugins, the reset finishes at the next
 // game start (the old files stay moved aside, writes to them stay dropped meanwhile, and you're told).
 #include "kerosene.h"
+namespace nocat::ported_play { void off(); }
+namespace nocat::ported_drive { void off(); }
+namespace nocat::ported_modes { void off(); }
+namespace nocat::ported_world { void off(); }
+namespace nocat::ported_pins { void off(); }
+namespace nocat::ported_trains { void off(); }
+namespace nocat::ported_engines { void off(); }
+namespace nocat::ported_fight { void off(); }
+namespace nocat::ported_extra { void off(); }
+namespace nocat::ported_photo { void off(); }
+namespace nocat::ported_power { void off(); }
+namespace nocat::ported_stance { void off(); }
+namespace nocat::ported_radio { void off(); }
+namespace nocat::ported_scene { void off(); }
+namespace nocat::ported_snow { void off(); }
+namespace nocat::ported_chaos { void off(); }
+namespace nocat::ported_looks { void off(); }
+namespace nocat::ported_wear { void off(); }
+namespace nocat::ported_tune { void off(); }
+namespace nocat::ported_stunts { void off(); }
+namespace nocat::ported_rescue { void off(); }
+namespace nocat::ported_people { void off(); }
+namespace nocat::ported_route { void off(); }
+namespace nocat::ported_screen { void off(); }
+namespace nocat::ported_feel { void off(); }
+namespace nocat::ported_storm { void off(); }
+namespace nocat::ported_ball { void off(); }
+namespace nocat::ported_flight { void off(); }
+namespace nocat::ported_stunts2 { void off(); }
+namespace nocat::ported_funbits { void off(); }
+namespace nocat::ported_padhud { void off(); }
+namespace nocat::ported_views { void off(); }
+namespace nocat::ported_corefix { void off(); }
+namespace nocat::ported_better { void off(); }
+namespace nocat::ported_zworld { void off(); }
+namespace nocat::ported_darkcity { void off(); }
+namespace nocat::ported_zattack { void off(); }
+namespace nocat::ported_zplace { void off(); }
+namespace nocat::ported_heatfix { void off(); }
+namespace nocat::ported_allpads { void off(); }
+namespace nocat::ported_picture { void off(); }
+namespace nocat::ported_tidy { void off(); }
+namespace nocat::ported_mults { void off(); }
+namespace nocat::ported_qol { void off(); }
 namespace nocat::ported { void off(); }
 namespace nocat::extrasn2 { void off(); }
 namespace nocat::extrasv { void off(); }
@@ -31,6 +76,7 @@ namespace nocat::extrasm { void off(); }
 namespace nocat::extrasu { void off(); }
 namespace nocat::extrasn { void off(); }
 #include "drivetrain.h"
+#include "surface_grip.h"
 
 #include <ctime>
 
@@ -67,6 +113,7 @@ std::wstring stamp() {
 
 // UI fiber: switch every effect off, the way Turn Everything Off does, plus what only a reset undoes.
 void effectsOff() {
+    remember::beforeOff();
     freecam::ghost(false);
     freecam::setActive(false);
     noclip::off();
@@ -74,12 +121,16 @@ void effectsOff() {
     firstperson::off();
     player::reset();
     world::reset();
-    sandbox::reset(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
+    sandbox::reset(); nocat::ported_play::off(); nocat::ported_drive::off(); nocat::ported_modes::off(); nocat::ported_world::off(); nocat::ported_pins::off(); nocat::ported_trains::off(); nocat::ported_engines::off(); nocat::ported_fight::off(); nocat::ported_extra::off(); nocat::ported_photo::off(); nocat::ported_power::off(); nocat::ported_stance::off(); nocat::ported_radio::off(); nocat::ported_scene::off(); nocat::ported_snow::off(); nocat::ported_chaos::off(); nocat::ported_looks::off(); nocat::ported_wear::off(); nocat::ported_tune::off(); nocat::ported_stunts::off(); nocat::ported_rescue::off(); nocat::ported_people::off(); nocat::ported_route::off(); nocat::ported_screen::off(); nocat::ported_feel::off(); nocat::ported_storm::off(); nocat::ported_ball::off(); nocat::ported_flight::off(); nocat::ported_stunts2::off(); nocat::ported_funbits::off(); nocat::ported_padhud::off(); nocat::ported_views::off(); nocat::ported_corefix::off(); nocat::ported_better::off(); nocat::ported_zworld::off(); nocat::ported_darkcity::off(); nocat::ported_zattack::off(); nocat::ported_zplace::off(); nocat::ported_heatfix::off(); nocat::ported_allpads::off(); nocat::ported_picture::off(); nocat::ported_tidy::off(); nocat::ported_mults::off(); nocat::ported_qol::off(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
     visuals::reset();
     npc::reset();
     drive::off();
     vautodrive::reset();
+    vehicles::reset();  // 0.14.1: Indestructible, Auto Repair (#266, #275), Engine Power and Top Speed Boost (#320)
     aimassist::off();
+    skin::effectsOff();
+    music::reset();
+    surfaceGrip::off();
     addons::event(KEROSENE_EVENT_EFFECTS_OFF);
 }
 
@@ -137,6 +188,7 @@ void characters(bool thenSettings) {
     bodyshape::resetAll();  // their own body back, and nothing held any more
     trainingMenu::reset();
     const bool posted = jobs::post(i18n::tr("Resetting your characters").c_str(), [thenSettings] {
+        skin::resetAll();  // here, after any job of Skin's: no layer held any more, the restore points put the skin back
         const int n = charactersNow();
         if (n) util::notify(i18n::tr("Reset Kerosene: %s back as they were. Save the game so it sticks").c_str(),
                             i18n::tr(n > 1 ? "Jason and Lucia are" : "your character is").c_str());

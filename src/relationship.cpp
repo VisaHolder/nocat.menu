@@ -204,3 +204,25 @@ int buildMenu() {
 }
 
 }  // namespace relation
+
+namespace relation {
+#if defined(_WIN32) && defined(NOCAT_SEH)
+static bool nocatPoke(uintptr_t at, uint8_t v) { NC_TRY { *reinterpret_cast<uint8_t*>(at) = v; return true; } NC_EXCEPT (EXCEPTION_EXECUTE_HANDLER) { return false; } return false; }
+bool nocatHold(bool on) {
+    static uintptr_t s_held = 0;
+    Fields f;
+    const uintptr_t obj = object(&f);
+    if (on) {
+        if (!obj) return false;
+        if (s_held == obj || f.blocked) return true;  // the story holds it already
+        if (!nocatPoke(obj + kBlocked, 1)) return false;
+        s_held = obj;
+        return true;
+    }
+    if (const uintptr_t was = std::exchange(s_held, 0); was && was == obj && f.blocked == 1) return nocatPoke(obj + kBlocked, 0);
+    return true;
+}
+#else
+bool nocatHold(bool) { return false; }
+#endif
+}  // namespace relation

@@ -1,6 +1,7 @@
 #include "kerosene.h"
 #include "drivetrain_wheelbrake.h"
 #include "drivetrain_stability.h"
+#include "drivetrain_difflock.h"
 #include "drivetrain_car.h"
 #include "drivetrain_hud.h"
 #include "drivetrain_asr.h"
@@ -8,6 +9,7 @@
 #include "drivetrain_tuning.h"
 #include <array>
 #include <cstdio>
+namespace nocat::gearhint { bool gaugeUp(); }  // gearhint.cpp
 namespace vehicles {
 bool drivetrainSupported(uint64_t);
 }
@@ -79,6 +81,7 @@ void parts() {
 }
 void clear(const char* why) {
     wheelbrake::channel.cancel();
+    difflock::released();
     tuning::leave();
     wheeldata::poll(0,0,0,live.wheels.sample);
     if (live.car.box) {
@@ -94,8 +97,11 @@ void clear(const char* why) {
 }
 void controls(Live& l, Input& in, bool blocked) {
     util::Pad pad{};
-    const bool present = util::padState(&pad);
-    const unsigned buttons = pad.buttons;
+    // 0.14.5 (#341, its CodeRabbit review): with settings.ini pad_input=0 the triggers and the stick still count (the
+    // pedals, steering, the traction control's physical throttle), the buttons don't (no pad shift, clutch or extras).
+    const bool present = util::padFollow(&pad);
+    if (!pads::enabled()) pad.buttons = 0;
+    const unsigned buttons = pad.buttons & ~pads::wheelButtons();  // the open radio wheel's don't shift
     if (stability::config.enabled) l.steer = stability::steering(present ? pad.lx : 0,ui::keyDown('A'),ui::keyDown('D'));
     if (cfg.preset != l.preset) {
         l.up = {};
@@ -114,6 +120,15 @@ void controls(Live& l, Input& in, bool blocked) {
         if (key(keys[cfg.keys][0]) || (!cfg.keys && key(VK_PRIOR))) in.shift = 1;
         if (key(keys[cfg.keys][1]) || (!cfg.keys && key(VK_NEXT))) in.shift = -1;
         if (key('N')) in.neutral = true;
+        if (difflock::config.last != difflock::Off && key('J')) {
+            auto& lock = difflock::config;
+            if (lock.mode == difflock::Off) lock.mode = lock.last;
+            else { lock.last = lock.mode; lock.mode = difflock::Off; }
+            difflock::change();
+            // The selected mode only: whether it locks shows in Diff Lock Status once physics applies it.
+            const char* names[] = {"Off", "Rear", "Front", "Front + Rear", "Centre", "All"};
+            util::toast("Diff Lock: %s", i18n::tr(names[std::clamp(lock.mode, 0, 5)]).c_str());
+        }
         // The truck keys only once Range & Splitter is set (it starts Off): before, a stray Y changed that saved
         // setting, and L or K said "Fit the equipment first", in every car.
         if (cfg.range) {
@@ -352,6 +367,42 @@ static void commit() {
     live.pendingEsc={};
 }
 } // namespace stability
+namespace difflock {
+const char* state = "Off";
+void change() {
+    if (config.mode != Off) config.last = config.mode;
+    channel.cancel();
+    save();
+}
+const char* status() { return state; }
+// The car was released (seat change, menu, fade, reload): no lock is applied.
+void released() {
+    channel.cancel();
+    state = config.mode == Off ? "Off" : !cfg.enabled ? "Enable Drivetrain" : "Driver only";
+}
+// Script thread: decide whether the physics step should tie the wheels and
+// renew the short-lived request. The physics hook does the rest.
+static void update(bool controlling, const Input& in, uint64_t now) {
+    const unsigned want = bits(config.mode);
+    auto stop = [](const char* why) { channel.cancel(); state = why; };
+    if (!want) return stop("Off");
+    if (!cfg.enabled) return stop("Enable Drivetrain");
+    if (!controlling) return stop("Driver only");
+    if (channel.failed) return stop("Hook unavailable");
+    const auto& d = live.wheels;
+    const auto& s = d.sample;
+    if (d.live && s.count != 4) return stop("Four wheels required");
+    if (!d.live || !d.listener || !s.fresh(live.car.ecs, now) || now - s.time > 115) return stop("Waiting for wheels");
+    const bool f = s.wheels[0].used && s.wheels[1].used, r = s.wheels[2].used && s.wheels[3].used;
+    // Centre and All need both axles driven. Front + Rear may lock just the driven one.
+    if ((config.mode == Center || config.mode == All) && !(f && r)) return stop("Four-wheel drive required");
+    const unsigned usable = want & ((f ? front : 0u) | (r ? rear : 0u) | (f && r ? center : 0u));
+    if (!usable) return stop("Axle not driven");
+    if (config.maxSpeed && in.speed * 3.6f > float(config.maxSpeed)) return stop("Open above limit");
+    channel.submit({live.car.box, live.car.engine, live.car.ecs, usable, now, config.strength});
+    state = channel.active(usable, now) ? "Locked" : "Engaging";
+}
+} // namespace difflock
 void off() {
     previewAvailable = false;
     cfg.enabled = false;
@@ -377,6 +428,7 @@ void tick(double seconds) {
     const bool preview = ui::isOpen();
     if (!cfg.enabled) {
         wheelbrake::channel.cancel();
+        difflock::released();
         if (live.have || live.car.box || requestedNeutral || requestedRestart) clear("Off");
         if (!preview) return;
     }
@@ -435,7 +487,7 @@ void tick(double seconds) {
     l.have = true;
     const bool tractionOn = cfg.asrMode != asr::Off;
     Ms wheelNow = in.time;
-    if ((tractionOn || stability::config.enabled || (cfg.hud && cfg.wheelPanel)) && l.driver && !sample.telemetryOnly()) {
+    if ((tractionOn || stability::config.enabled || difflock::config.mode || (cfg.hud && cfg.wheelPanel)) && l.driver && !sample.telemetryOnly()) {
         auto& d = l.wheels;
         d.listener = wheeldata::poll(sample.box, sample.engine, sample.ecs, d.sample);
 #if defined(_WIN32) && defined(NOCAT_SEH)
@@ -515,6 +567,7 @@ void tick(double seconds) {
         }
         if (!apply(l.car, command, factor)) return clear("Vehicle released after validation failed");
         if (stabilityOn) stability::commit();
+        difflock::update(true, in, wheelNow);
         l.timer.sample(in, command, l.gear);
         reason = command.stall                           ? "Stalled - select neutral"
                  : command.stage                         ? "Launch ready"
@@ -522,6 +575,7 @@ void tick(double seconds) {
                                                          : "Active";
     } else {
         pads::drivingMask(0);
+        difflock::update(false, in, wheelNow);
         reason = !driver ? "Passenger" : sample.cvt ? "CVT - telemetry only" : "Single speed - telemetry only";
         if (sample.telemetryOnly()) l.gear = std::max(1, l.gear);
     }
@@ -751,7 +805,7 @@ void drawWheelMonitor(const Live& l, float x, float y, float w, float h, float a
 } // namespace
 bool draw() {
     auto& l = live;
-    if (!cfg.enabled || !cfg.hud || !l.have || ui::hidden() || (!l.driver && !cfg.passenger)) {
+    if (!cfg.enabled || !cfg.hud || !l.have || ui::hidden() || (!l.driver && !cfg.passenger) || nocat::gearhint::gaugeUp()) {
         panel::idle();
         return false;
     }
@@ -834,6 +888,29 @@ bool nocatGear(std::string* gear, float* revs, int* speed, const char** unit) {
     *revs = std::clamp(rpm / std::max(l.input.redline, 1.f), 0.f, 1.f);
     *speed = int(l.input.speed * (cfg.units ? 3.6f : 2.236936f) + .5f);
     *unit = cfg.units ? "km/h" : "mph";
+    return true;
+}
+// The same for the speedometer, with Drivetrain & Sound off too: then straight from the car, read only. A car whose gearbox
+// can't be read still has its speed (gear D, no revs).
+bool nocatGauge(std::string* gear, float* revs, int* speed, const char** unit) {
+    if (nocatGear(gear, revs, speed, unit)) {
+        if (live.car.telemetryOnly()) *gear = "D";
+        return true;
+    }
+    const auto v = game::vehicle();
+    if (!v.valid() || !game::exists(v)) return false;
+    Car car;
+    Input in;
+    const char* why = nullptr;
+    in.speed = std::abs(ENTITY::GET_ENTITY_SPEED(v));
+    if (!std::isfinite(in.speed) || in.speed > 700) return false;
+    *speed = int(in.speed * (cfg.units ? 3.6f : 2.236936f) + .5f);
+    *unit = cfg.units ? "km/h" : "mph";
+    *gear = "D";
+    *revs = 0;
+    if (!inspectCar(v, car, in, why)) return true;
+    if (!car.telemetryOnly()) *gear = in.current < 0 ? std::string("R") : util::fmt("%d", std::max(1, in.current));
+    *revs = std::clamp(in.rpm / std::max(in.redline, 1.f), 0.f, 1.f);
     return true;
 }
 }  // namespace drive

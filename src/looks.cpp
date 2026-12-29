@@ -50,6 +50,9 @@
 #include <cstring>
 #include <map>
 
+#if !(defined(_WIN32) && defined(_MSC_VER))
+namespace metaped { extern bool simNoRoom; }
+#endif
 namespace looks {
 
 const char* text(Result r) {
@@ -151,7 +154,7 @@ bool check() {
     if (pe < 0x40 || pe > 0x1000 || !readable(g_base + pe, 0x60)) { g_why = "game image unreadable"; return false; }
     memcpy(&stamp, reinterpret_cast<const void*>(g_base + pe + 8), 4);
     memcpy(&size, reinterpret_cast<const void*>(g_base + pe + 0x18 + 0x38), 4);
-    if (stamp != KEROSENE_GAME_BUILD || size != kImageSize) { g_why = "needs game build 1.0.2.1"; return false; }
+    if (stamp != KEROSENE_GAME_BUILD || size < kImageSize) { g_why = "needs game build 1.0.2.1"; return false; }
     if (!same(kResolveRva, kResolveSig, sizeof kResolveSig) || !same(kModelRva, kModelSig, sizeof kModelSig) ||
         !same(kLookRva, kLookSig, sizeof kLookSig) || !same(kRecordRva, kRecordSig, sizeof kRecordSig) ||
         !same(kDressRva, kDressSig, sizeof kDressSig) || !same(kResidentRva, kResidentSig, sizeof kResidentSig)) {
@@ -353,6 +356,7 @@ int gamePed(const Ped& p, const Target& t, uint64_t* ped) {
 int gamePin(uint64_t model, std::string* why) {
     if (!simOn) { if (why) *why = "needs game build 1.0.2.1"; return -1; }
     if (!model) { if (why) *why = "that model isn't in the game's model list"; return 0; }
+    if (metaped::simNoRoom) { metaped::PieceKey k; metaped::requestPiece(k, why); return 0; }
     simPinned.insert(model);
     if (simPin) simPin(model);
     return 1;

@@ -14,6 +14,8 @@ struct Site {
 };
 namespace {
 Site g_sites[32];
+SRWLOCK g_lock = SRWLOCK_INIT;      // the sound's own thread prepares its hooks, the script thread Surface Grip's. Taken before any thread is held
+struct Hold { Hold() { AcquireSRWLockExclusive(&g_lock); } ~Hold() { ReleaseSRWLockExclusive(&g_lock); } };
 uint8_t* g_page = nullptr;          // never freed: a thread may still be on its way through
 size_t g_used = 0;
 constexpr size_t kPage = 0x8000, kStub = 0x300;
@@ -22,6 +24,7 @@ constexpr size_t kPage = 0x8000, kStub = 0x300;
 int decode(const uint8_t* p, int* rel) {
     *rel = 0;
     if (p[0] == 0xE8) return *rel = 1, 5;
+    if (p[0] == 0x80 && (p[1] & 0xC0) == 0x80 && (p[1] & 7) != 4) return 7;  // and/or byte [reg+disp32], number
     int i;                           // where the ModRM byte is
     if (p[0] == 0xC5) {
         if (p[1] == 0xF8 && p[2] == 0x77) return 3;
@@ -172,6 +175,7 @@ int write(int from, int to, bool in) {
     return r ? r : n + 1;
 }
 int again(int from, int to, bool in) {
+    const Hold hold;
     int r = -2;
     for (int i = 0; i < 20 && r == -2; ++i) { if (i) Sleep(1); r = write(from, to, in); }
     return r;
@@ -179,6 +183,7 @@ int again(int from, int to, bool in) {
 }  // namespace
 
 Hook prepare(uintptr_t at, Handler handler) {
+    const Hold hold;
     if (!g_page && !(g_page = page(at))) return {};
     for (Site& s : g_sites) {
         if (s.state) continue;

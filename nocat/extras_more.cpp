@@ -3,12 +3,15 @@
 // What a switch here changes in the game is remembered with the thing it was changed on and put back once: when the switch goes
 // off, when you change car, or by off(). Arguments marked GUESS follow GTA V / RDR2 and want a look in game.
 #include "kerosene.h"
+#include "feud.h"
+namespace nocat::ported_zworld { bool outOfWorld(const Entity& e); }  // Zombie World: people kept aside
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 namespace nocat::ported { void waterTick(const Ped& p, bool on); }
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
 namespace nocat::neon { bool colour(const Vehicle& v, int r, int g, int b); void restore(const Vehicle& v); bool state(const Vehicle& v, std::string* what); }  // neon.cpp
+namespace nocat::tankbike { bool holds(); }  // tankbike.cpp: Tank Mode and the like on a bike want the rider held
 namespace nocat::extrasm {
 int buildDrivingMenu();
 int buildShowMenu();
@@ -141,7 +144,7 @@ std::vector<Ped> people(float radius, size_t most, bool onFoot) {
     for (const auto& q : found) {
         const Ped& p = q.second;
         if (out.size() >= most) break;
-        if (!yes(PED::IS_PED_HUMAN(p)) || ours(p, l) || attacker(p) || engine::ped::isKilled(toHandle(p)) || storys(p)) continue;
+        if (!yes(PED::IS_PED_HUMAN(p)) || ours(p, l) || attacker(p) || engine::ped::isKilled(toHandle(p)) || storys(p) || nocat::ported_zworld::outOfWorld(p)) continue;
         const bool rides = yes(PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE));
         if (rides && (onFoot || (mine.valid() && PED::GET_VEHICLE_PED_IS_USING(p, FALSE) == mine))) continue;
         out.push_back(p);
@@ -377,6 +380,7 @@ void driveTick(double now, float dt, const Vehicle& car) {
 
 // Seatbelt: the game is told you can't be thrown out, and if it throws you out anyway you're put straight back in.
 bool g_belt = false;
+bool wantBelt() { return g_belt || nocat::tankbike::holds(); }  // Tank Mode and the like on a bike
 Ped g_beltPed;
 struct Buckled { Vehicle v; int seat = -1; float speed = 0; double at = -100, chose = -100; } g_in;
 double g_beltNext = 0;
@@ -386,8 +390,8 @@ void unbelt() {
     g_in = Buckled{};
 }
 void beltTick(double now, const Ped& me) {
-    if (g_beltPed.valid() && (!g_belt || g_beltPed != me)) unbelt();
-    if (!g_belt) return;
+    if (g_beltPed.valid() && (!wantBelt() || g_beltPed != me)) unbelt();
+    if (!wantBelt()) return;
     g_beltPed = me;
     util::Pad pad;
     const bool leave = (!ui::textInputActive() && ui::keyDown('F')) || (!ui::isOpen() && util::padState(&pad) && (pad.buttons & 0x8000));
@@ -439,6 +443,8 @@ Vehicle inCar() {
     util::notify("Get in a vehicle first");
     return Vehicle{};
 }
+bool g_windowsDown = false;
+Vehicle g_windowsCar;  // whose windows those are
 void windows(bool down) {
     const Vehicle v = inCar();
     if (!v.valid()) return;
@@ -458,74 +464,11 @@ void kickOut() {
     else util::notify("Nobody else in here to throw out");
 }
 
-// ---- Solid Water: a big flat prop, unseen and frozen, kept under you at the water's surface ----
-bool g_solid = false, g_padMaking = false;
-Object g_pad;
-Dims g_padSize;
-bool g_padUsed = false;
-double g_liftNext = 0, g_padRetry = 0;
-void padGone() {
-    if (game::exists(g_pad)) game::deleteEntity(g_pad);
-    g_pad = Object{};
-    g_padUsed = false;
-}
-void makePad() {
-    g_padMaking = true;
-    g_padRetry = util::now() + 5.0;
-    if (!jobs::post("Solid Water", [] {
-            for (const char* name : {"prop_am_con_container_02a", "prop_am_dock_dieseldelivery_01a", "prop_am_platform_01a"}) {  // from objects.txt
-                const uint64_t key = util::modelKey(name);
-                if (!g_solid || !game::loadModel(key, 3000)) continue;
-                const Dims d = dims(key);
-                const Vector3 c = game::coords(game::me());
-                Object o;
-                const bool ok = d.known && std::min(d.wide, d.along) > 0.8f && std::max(d.wide, d.along) > 1.7f &&
-                                game::createObject(key, vec(c.x, c.y, c.z - 60.f), &o) && game::exists(o);
-                game::releaseModel(key);
-                if (!ok) continue;
-                engine::entity::keep(toHandle(o));
-                ENTITY::FREEZE_ENTITY_POSITION(o, TRUE);
-                ENTITY::SET_ENTITY_VISIBLE(o, FALSE);
-                ENTITY::SET_ENTITY_INVINCIBLE(o, TRUE);
-                g_pad = o;
-                g_padSize = d;
-                util::log("solid water: %s, %.1f x %.1f m", name, d.wide * 2.f, d.along * 2.f);
-                break;
-            }
-            g_padMaking = false;
-            if (!g_solid) padGone();  // switched off meanwhile
-            else if (!g_pad.valid()) { g_solid = false; util::notify("Solid Water: the game didn't give us anything to stand on"); }
-        }))
-        g_padMaking = false;
-}
-void solidTick(double now, const Ped& me) {
-    if (g_padMaking) return;
-    if (!g_solid) { ported::waterTick(me, false); return padGone(); }
-    if (!game::exists(g_pad)) { g_pad = Object{}; g_padUsed = false; if (now >= g_padRetry) makePad(); return; }
-    const Vehicle car = game::vehicle();
-    const bool drives = game::exists(car);
-    ported::waterTick(me, !drives && alive(me) && !otherMode());  // on foot: ViceHook's blocks, which never move under you
-    if (!drives) { if (g_padUsed) { const Vector3 c = game::coords(me); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_pad, vec(c.x, c.y, c.z - 80.f), FALSE, FALSE, FALSE, -1.0f); g_padUsed = false; } return; }
-    const Entity who = drives ? Entity(car) : Entity(me);
-    const Vector3 at = game::coords(who), v = velocity(who);
-    const float up = drives ? vehicles::baseHeight(car) : 1.f, feet = at.z - up;
-    float water = 0, ground = 0;
-    bool use = alive(me) && !otherMode() && !(drives && isBoat(car)) && waterAt(at, &water) && feet > water - 2.5f && feet < water + 6.f;
-    if (use && game::groundZ(at, &ground) && ground < at.z + 1.f && ground > water - 0.4f)  // land here (our own prop reads as ground too)
-        use = g_padUsed && ground < water + 0.4f;
-    if (use) {
-        const float top = water + 0.05f, go = flat(v.x, v.y) > 1.f ? std::atan2(-v.x, v.y) : game::heading(who);
-        ENTITY::SET_ENTITY_HEADING(g_pad, std::remainder(g_padSize.along >= g_padSize.wide ? go : go + kPi * 0.5f, kTurn));
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_pad, vec(at.x + v.x * 0.05f, at.y + v.y * 0.05f, top - g_padSize.up), FALSE, FALSE, FALSE, -1.0f);
-        if (feet < water - 0.25f && now >= g_liftNext) {  // in the water already: up onto it
-            g_liftNext = now + 0.4;
-            game::teleport(who, vec(at.x, at.y, top + up + 0.15f));
-            ENTITY::SET_ENTITY_VELOCITY(who, vec(v.x, v.y, 0));
-        }
-    } else if (g_padUsed) {
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_pad, vec(at.x, at.y, at.z - 80.f), FALSE, FALSE, FALSE, -1.0f);
-    }
-    g_padUsed = use;
+// ---- Solid Water: on foot ViceHook's blocks, which never move under you. A car or bike is carried by ported_stunts.cpp ----
+bool g_solid = false, g_solidWas = false;
+void solidTick(const Ped& me) {
+    ported::waterTick(me, g_solid && !game::exists(game::vehicle()) && alive(me) && !otherMode());
+    g_solidWas = g_solid;
 }
 
 // ==== Car Show & Weapons ====
@@ -1078,20 +1021,20 @@ bool g_everyArmed = false, g_war = false;
 enum { kWar = -1, kNothing, kFollow, kHands, kCower, kStill, kDance };
 int g_crowd = 0, g_crowdSet = 0;
 const char* const kCrowdNames[] = {"Nothing", "Follow You", "Hands Up", "Cower", "Stand Still", "Dance"};
-constexpr int kFightFlags[] = {7, 23};  // always fights; fights armed people without a gun (builds/b1794606036.h)
-struct Member { Ped p; int side = 0; double again = 0; bool blocked = false, fights[2] = {}; };
+struct Member { Ped p; int side = 0; double again = 0; bool blocked = false; };
 std::vector<Member> g_members;
 double g_crowdNext = 0;
 void release(const Member& m) {
+    if (g_crowdSet == kWar) feud::leave(m.p, feud::kWar);  // the dead too
     if (!alive(m.p)) return;
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(m.p, m.blocked ? TRUE : FALSE);
     PED::SET_PED_KEEP_TASK(m.p, FALSE);
-    if (g_crowdSet == kWar) for (int i = 0; i < 2; ++i) PED::SET_PED_COMBAT_ATTRIBUTES(m.p, kFightFlags[i], m.fights[i] ? TRUE : FALSE);
     TASK::CLEAR_PED_TASKS(m.p, FALSE, FALSE);
 }
 void letCrowdGo() {
     for (const Member& m : g_members) release(m);
     g_members.clear();
+    feud::end(feud::kWar);
 }
 void order(Member& m, const Ped& me, double now) {
     static const uint32_t kDances[] = {0x24B4D1A8u, 0x2D4B22B4u, 0xA9227024u, 0x4C47DFD6u};  // animations_data.inc, for men and women
@@ -1102,22 +1045,6 @@ void order(Member& m, const Ped& me, double now) {
     case kCower: TASK::TASK_COWER(m.p, 10000, me, 0); break;
     case kStill: TASK::TASK_STAND_STILL(m.p, 10000); break;
     default: TASK::TASK_START_SCENARIO_IN_PLACE_HASH(m.p, kDances[rand() % 4], -1, TRUE, 0, -1.0f, FALSE); m.again = now + 1e6;
-    }
-}
-void warOrders() {
-    for (const Member& m : g_members) {
-        const engine::Handle after = engine::ped::currentTarget(toHandle(m.p));
-        const Vector3 here = game::coords(m.p);
-        const Member* foe = nullptr;
-        float best = 1e9f;
-        bool busy = false;
-        for (const Member& o : g_members) {
-            if (o.side == m.side) continue;
-            busy = busy || toHandle(o.p) == after;
-            const float d = game::dist(here, game::coords(o.p));
-            if (d < best) { best = d; foe = &o; }
-        }
-        if (foe && !busy && !yes(PED::IS_PED_IN_COMBAT(m.p, foe->p))) TASK::TASK_COMBAT_PED(m.p, foe->p, 0, 0, 0, 0);
     }
 }
 void crowdTick(double now, const Ped& me) {
@@ -1151,15 +1078,12 @@ void crowdTick(double now, const Ped& me) {
         PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
         PED::SET_PED_KEEP_TASK(p, TRUE);
         if (want == kWar) {
-            for (int i = 0; i < 2; ++i) {
-                m.fights[i] = false;  // asking the game faults on bystanders; they don't fight by themselves
-                PED::SET_PED_COMBAT_ATTRIBUTES(p, kFightFlags[i], TRUE);
-            }
+            feud::join(p, feud::kWar, m.side, true);
             arm(p);
         }
         g_members.push_back(m);
     }
-    if (want == kWar) return warOrders();
+    if (want == kWar) return feud::round(feud::kWar, now, feud::kLeaveYou);
     for (Member& m : g_members) if (now >= m.again) order(m, me, now);
 }
 
@@ -1371,6 +1295,7 @@ bool byRoad() {
     return nearestRoad(&p, &h) && flat(p.x - c.x, p.y - c.y) < 45.f && std::fabs(p.z - c.z) < 7.f;
 }
 
+void beltRow(ui::Menu& m) { m.toggle("Always Wear Seatbelt", &g_belt, "Crashes never throw you out of the car or off the bike. Stays on until you switch it off."); }
 int buildDrivingMenu() {
     const int id = ui::create("Driving Extras", "nocat_driving");
     ui::get(id)
@@ -1382,14 +1307,13 @@ int buildDrivingMenu() {
         .toggle("Speed Limiter", &g_limit, "Your vehicle never goes faster than the limit below.").noSave()
         .real("Speed Limit", &g_limitKmh, 10.f, 300.f, 10.f, "%.0f km/h", "The fastest the Speed Limiter lets you go.")
         .toggle("Auto Flip", &g_autoFlip, "Back on your wheels after a second on the roof or side.")
-        .toggle("Seatbelt", &g_belt, "Crashes don't throw you out of the car or off the bike.")
         .toggle("Solid Water", &g_solid, "Walk and drive on water. You can't dive while it's on.").noSave().exp()
         .action("Barrel Roll", "Rolls your car over in the air and lands it on its wheels.", [] { stunt(kRoll); })
         .action("Backflip", "Over backwards, and down on its wheels.", [] { stunt(kBack); })
         .action("Front Flip", "Over forwards, and down on its wheels.", [] { stunt(kFront); })
         .integer("Spins", &g_spins, 1, 3, 1, "%d", "How many times round. More spins go higher.")
-        .action("Windows Down", "Opens every window.", [] { windows(true); })
-        .action("Windows Up", "Closes them again.", [] { windows(false); })
+        .toggle("Windows Down", &g_windowsDown, "Opens every window of the car you're in. Off closes them again.", [] { windows(g_windowsDown); g_windowsCar = game::vehicle(); })
+        .noSave()
         .toggle("High Beams", &g_beams.want, "Full beam headlights on the car you're in.", needs(kBeams, &g_beams.want, "High Beams")).noSave()
         .toggle("Interior Light", &g_cabin.want, "The light inside the car.", needs(kCabin, &g_cabin.want, "Interior Light")).noSave()
         .toggle("Boat Anchor", &g_anchor.want, "The boat you're in stays where it is.", needs(kAnchor, &g_anchor.want, "Boat Anchor")).noSave()
@@ -1430,10 +1354,9 @@ int buildMoveMenu() {
 int buildCrowdMenu() {
     const int id = ui::create("Crowd & Battles", "nocat_crowd");
     ui::get(id)
-        .toggle("Survival", &g_waves, "Waves of armed gangs come for you, bigger each time, until you die or switch it off.").noSave()
         .list("Attackers' Skill", &g_hard, {"Easy", "Normal", "Hard"}, "How well they shoot, and how many come.")
         .action("Send Attackers", "Four armed gang members come for you.", [] { if (foesLeft() > 16) util::notify("Enough of them already"); else send(4); })
-        .action("Remove Attackers", "Takes every attacker away, and ends Survival.", [] { g_waves = g_wasWaves = false; clearFoes(); })
+        .action("Remove Attackers", "Takes every attacker away.", [] { g_waves = g_wasWaves = false; clearFoes(); })
         .toggle("Street War", &g_war, "The people around you split into two sides and fight each other.", [] { if (g_war) g_crowd = 0; }).noSave()
         .list("Everyone Near You", &g_crowd, names(kCrowdNames, 6), "What the people on foot around you do.", [] { if (g_crowd) g_war = false; }).noSave()
         .action("Air Strike", "Nine bombs across the spot you look at, two seconds later. 30 to 400 m away.", [] { airStrike(); })
@@ -1460,14 +1383,15 @@ void tick(double now) {
     static double s_last = 0;
     const float dt = float(std::clamp(now - s_last, 0.0, 0.1));
     s_last = now;
+    if (g_windowsDown && !(game::vehicle() == g_windowsCar && game::exists(g_windowsCar))) g_windowsDown = false;  // another car: its windows are up
     if (g_tint || g_bars) screenTick();
     if (g_day || g_daySet) dayTick(now);
     bool held = false;
     for (const Held* h : kHeld) held = held || h->want || h->on.valid();
     const bool drive = g_drift || g_boost || g_cruise || g_limit || g_autoFlip, paint = g_rainbow || g_painted.v.valid();
     const bool crowd = g_war || g_everyArmed || g_crowd || g_crowdSet || !g_armed.empty(), foes = g_waves || g_wasWaves || !g_foes.empty();
-    const bool belt = g_belt || g_beltPed.valid(), inside = drive || held || paint || g_glow || g_wheelGlow || g_neon.on || g_arch.on || g_carGun || belt;
-    if (!inside && !crowd && !foes && !g_solid && !g_pad.valid() && !g_ice && g_icy.empty() && !g_slowAim && !g_slowHeld && !g_stunt.v.valid() &&
+    const bool belt = wantBelt() || g_beltPed.valid(), inside = drive || held || paint || g_glow || g_wheelGlow || g_neon.on || g_arch.on || g_carGun || belt;
+    if (!inside && !crowd && !foes && !g_solid && !g_solidWas && !g_ice && g_icy.empty() && !g_slowAim && !g_slowHeld && !g_stunt.v.valid() &&
         !g_rope.on && !g_dive.on && g_bombs.empty() && g_mines.empty() && g_dead.empty()) return;  // all off: not one native
     const Ped me = game::me();
     if (!game::exists(me)) return;
@@ -1482,7 +1406,7 @@ void tick(double now) {
     if (!g_dead.empty()) empTick(now);
     if (g_stunt.v.valid()) stuntTick(now);
     if (g_ice || !g_icy.empty()) iceTick(now);
-    if (g_solid || g_pad.valid()) solidTick(now, me);
+    if (g_solid || g_solidWas) solidTick(me);
     if (!inside) return;
     if (belt && alive(me)) beltTick(now, me);
     const Vehicle v = game::vehicle();
@@ -1506,7 +1430,6 @@ void off() {
     for (Held* h : kHeld) { h->want = false; heldTick(*h, Vehicle{}); }
     unpaint();
     if (g_beltPed.valid()) unbelt();
-    if (!g_padMaking) padGone();  // else the job that makes it takes it away
     if (g_stunt.v.valid()) stuntEnd();
     ropeOff();
     if (g_dive.on) {  // in the middle of a dive: nothing opens the parachute any more, so you're set down first
@@ -1566,7 +1489,7 @@ bool check(const char* label, std::string* what) {
     } else if (any({"Auto Flip", "Barrel Roll", "Backflip"})) {
         if (!in) return false;
         *what = util::fmt("upright %.2f (1 is on its wheels), %s", ENTITY::GET_ENTITY_UPRIGHT_VALUE(car), yes(ENTITY::IS_ENTITY_IN_AIR(car)) ? "in the air" : "on the ground");
-    } else if (s == "Seatbelt") {
+    } else if (s == "Always Wear Seatbelt") {
         *what = yes(PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) ? "in a vehicle" : "not in a vehicle";
     } else if (s == "Solid Water") {
         const Entity e = in ? Entity(car) : Entity(me);

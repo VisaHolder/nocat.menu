@@ -32,6 +32,9 @@
 //   IGameInputReading   slot 2 Release, 22 GetGamepadState(GameInputGamepadState*) -> bool
 //   GameInputGamepadState.buttons (first field): A 0x4, B 0x8, d-pad up 0x40, down 0x80, left 0x100, right 0x200
 // settings.ini: pad_game_filter=0 turns the GameInput filter off (ViceHook's own XInput and SDL blocking stay).
+// settings.ini: pad_input=0 leaves the pads to the game altogether: Kerosene reads none (no reader thread, no XInput,
+// nothing from ViceHook), so no pad button opens or moves the menu or fires a combo, and nothing here or in ViceHook
+// keeps a pad button, stick or trigger from the game. The menu and every hotkey are the keyboard's.
 #include "kerosene.h"
 
 #if defined(_WIN32)
@@ -54,23 +57,35 @@ extern "C" {
 #include <string>
 #include <vector>
 
+#include "../ported/ported_allpads.h"
 namespace pads {
 namespace {
 
 // ---- which pads ----------------------------------------------------------------------------------------------
-enum Kind { kOther, kDs4, kDualSense, kSwitchPro };
+enum Kind { kOther, kDs4, kDualSense, kSwitchPro,
+            kDs4Like, kDualSenseLike, kSwitchLike, kSwitchWired, kJoyLeft, kJoyRight };  // other makers' pads, and Joy-Cons (ported_allpads.h)
 Kind kindOf(USHORT vid, USHORT pid) {
     if (vid == 0x054C) {  // Sony
         if (pid == 0x05C4 || pid == 0x09CC || pid == 0x0BA0) return kDs4;  // DualShock 4 v1, v2, DS4 wireless adapter
         if (pid == 0x0CE6 || pid == 0x0DF2) return kDualSense;            // DualSense, DualSense Edge
     }
     if (vid == 0x057E && pid == 0x2009) return kSwitchPro;  // Nintendo Switch Pro (8BitDo pads in Switch mode too)
-    return kOther;
+    switch (nocat::allpads::makeOf(vid, pid)) {
+        case nocat::allpads::kPs4Other: return kDs4Like;
+        case nocat::allpads::kPs5Other: return kDualSenseLike;
+        case nocat::allpads::kSwitchOther: return kSwitchLike;
+        case nocat::allpads::kSwitchWired: return kSwitchWired;
+        case nocat::allpads::kJoyLeft: return kJoyLeft;
+        case nocat::allpads::kJoyRight: return kJoyRight;
+        default: return kOther;
+    }
 }
 const char* kindName(Kind k) {
-    return k == kDs4 ? "DualShock 4" : k == kDualSense ? "DualSense" : k == kSwitchPro ? "Switch Pro controller" : "pad";
+    return k == kDs4 ? "DualShock 4" : k == kDualSense ? "DualSense" : k == kSwitchPro ? "Switch Pro controller"
+         : k == kDs4Like ? "PS4 pad of another make" : k == kDualSenseLike ? "PS5 pad of another make" : k == kSwitchLike ? "Switch pad of another make"
+         : k == kSwitchWired ? "wired Switch pad" : k == kJoyLeft ? "left Joy-Con" : k == kJoyRight ? "right Joy-Con" : "pad";
 }
-int familyOf(Kind k) { return k == kSwitchPro ? 2 : (k == kDs4 || k == kDualSense) ? 1 : 0; }
+int familyOf(Kind k) { return k == kOther ? 0 : k == kDs4 || k == kDualSense || k == kDs4Like || k == kDualSenseLike ? 1 : 2; }
 
 // The pad kinds the layer reads by itself (0.11.0), as bits (1 << kDs4, 1 << kDualSense, 1 << kSwitchPro): Kerosene
 // never shows such a pad to the layer as an Xbox pad (below). Shown one, the layer would get the same pad twice
@@ -83,7 +98,8 @@ std::atomic<unsigned> g_layerSeen{0};    // seen in play: the layer handed the g
 std::atomic<bool> g_emuForce{false};     // settings.ini pad_emulation=2: emulate even a pad the layer reads itself
 unsigned kindBit(Kind k) { return 1u << unsigned(k); }
 constexpr unsigned kSonyBits = (1u << kDs4) | (1u << kDualSense);
-constexpr unsigned kPadBits = kSonyBits | (1u << kSwitchPro);
+constexpr unsigned kOtherBits = (1u << kDs4Like) | (1u << kDualSenseLike) | (1u << kSwitchLike) | (1u << kSwitchWired) | (1u << kJoyLeft) | (1u << kJoyRight);
+constexpr unsigned kPadBits = kSonyBits | (1u << kSwitchPro) | kOtherBits;
 // May this kind of pad be shown to the layer as an Xbox pad?
 bool emulable(Kind k) {
     return k != kOther && (g_emuForce.load() || !((g_layerOwn.load() | g_layerSeen.load()) & kindBit(k)));
@@ -140,7 +156,7 @@ bool parseSony(Kind kind, size_t reportSize, const BYTE* b, DWORD n, State& s) {
         case 0x01:
             // A DualSense on USB (64-byte reports) sends the full layout as report 1; over Bluetooth report 1 is the short
             // DS4-style one (Windows may pad it to the device's 78-byte report size).
-            if (kind == kDualSense && reportSize == 64 && n >= 11) dualSenseLayout(b + 1, s);
+            if ((kind == kDualSense && reportSize == 64 && n >= 11) || (kind == kDualSenseLike && reportSize != 10 && reportSize != 78 && n >= 11)) dualSenseLayout(b + 1, s);
             else ds4Layout(b + 1, s);
             return true;
         case 0x11:  // DualShock 4 over Bluetooth, full report
@@ -210,12 +226,30 @@ bool parseSwitch(const BYTE* b, DWORD n, State& s) {
     return false;
 }
 
+// Pads of other makes and Joy-Cons. The wired Switch pads have a short report without a number.
+bool parseWired(const BYTE* b, DWORD n, State& s) {
+    nocat::allpads::Wired w;
+    if (!nocat::allpads::wired(b, n, &w)) return false;
+    s.buttons = WORD(w.buttons | hatToDpad(w.hat));
+    s.lt = w.lt, s.rt = w.rt;
+    s.lx = axisX(w.sticks[0]), s.ly = axisY(w.sticks[1]), s.rx = axisX(w.sticks[2]), s.ry = axisY(w.sticks[3]);
+    return true;
+}
+bool parseAny(Kind kind, size_t reportSize, BYTE* b, DWORD n, State& s) {
+    if (kind == kSwitchWired) return parseWired(b, n, s);
+    if (kind == kJoyLeft || kind == kJoyRight) return nocat::allpads::half(b, n, kind == kJoyLeft) && parseSwitch(b, n, s);
+    if (kind == kSwitchPro || kind == kSwitchLike) return parseSwitch(b, n, s);
+    return parseSony(kind, reportSize, b, n, s);
+}
+
 // ---- what the reader thread hands over ----------------------------------------------------------------------
 struct Latest {
     int id;
     Kind kind;
     State state;
     ULONGLONG at;  // when its newest report came
+    bool stays;    // it says something only when something changes (a Switch pad's short report): silence is not a pad gone
+    bool there(ULONGLONG now) const { return stays || now <= at || now - at <= 500; }  // others report many times a second
 };
 std::mutex g_mutex;               // guards g_latest and g_logs
 std::vector<Latest> g_latest;     // one entry per open pad
@@ -235,14 +269,14 @@ void logLater(const std::string& line) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_logs.size() < 64) g_logs.push_back(line);
 }
-void publish(int id, Kind kind, const State& s) {
+void publish(int id, Kind kind, const State& s, bool stays) {
     std::lock_guard<std::mutex> lk(g_mutex);
     for (Latest& l : g_latest)
         if (l.id == id) {
-            l.state = s, l.at = GetTickCount64();
+            l.state = s, l.at = GetTickCount64(), l.stays = stays;
             return;
         }
-    g_latest.push_back(Latest{id, kind, s, GetTickCount64()});
+    g_latest.push_back(Latest{id, kind, s, GetTickCount64(), stays});
 }
 void forget(int id) {
     std::lock_guard<std::mutex> lk(g_mutex);
@@ -263,6 +297,7 @@ struct Dev {
     bool pending = false;
     Kind kind = kOther;
     int id = 0;
+    bool dongle = false;  // the DualShock 4's wireless adapter: it reports also without a pad
 };
 int g_nextId = 1;                      // reader thread only
 std::atomic<ULONGLONG> g_wanted{0};    // the last time Kerosene asked for pads
@@ -297,6 +332,9 @@ bool icontains(std::wstring s, const wchar_t* what) {
 // Kerosene ran). A device keeps its path while it's plugged in, and gets the same one back when it's plugged in again.
 std::vector<std::wstring> g_notPads;  // reader thread only
 std::vector<std::wstring> g_lastPaths;  // every HID device the last look found, sorted (reader thread only)
+std::vector<std::wstring> g_foreignPaths, g_namedPaths;  // pads we can't read ourselves; and those of them that have Nintendo's names (reader thread only)
+std::atomic<bool> g_foreign{false};    // one of the first is there now, and nothing of XInput's
+std::atomic<int> g_shownFamily{0};     // what a pad that only comes as an Xbox pad is called
 
 // Pads present now that devs doesn't have open yet. True when the set of HID devices changed since the last look (one
 // plugged in or out): the reader then asks XInput again too.
@@ -306,6 +344,7 @@ bool scan(std::vector<Dev>& devs) {
     HDEVINFO set = SetupDiGetClassDevsW(&hid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE) return false;
     std::vector<std::wstring> paths;
+    bool shut = false;  // a PlayStation pad that can't be opened: a remapper hides it and shows it as an Xbox pad
     SP_DEVICE_INTERFACE_DATA ifd{};
     ifd.cbSize = sizeof(ifd);
     for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, nullptr, &hid, i, &ifd); ++i) {
@@ -333,7 +372,7 @@ bool scan(std::vector<Dev>& devs) {
         bool padCollection = false, capsRead = false;
         PHIDP_PREPARSED_DATA pp = nullptr;
         HIDP_CAPS caps{};
-        if (kind != kOther && HidD_GetPreparsedData(probe, &pp)) {
+        if (known && HidD_GetPreparsedData(probe, &pp)) {
             if (HidP_GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS) {
                 capsRead = true;
                 padCollection = caps.UsagePage == 0x01 && (caps.Usage == 0x05 || caps.Usage == 0x04);
@@ -341,6 +380,12 @@ bool scan(std::vector<Dev>& devs) {
             HidD_FreePreparsedData(pp);
         }
         CloseHandle(probe);
+        if (kind == kOther && padCollection && !icontains(path, L"ig_") && std::find(g_foreignPaths.begin(), g_foreignPaths.end(), path) == g_foreignPaths.end()) {
+            g_foreignPaths.push_back(path);
+            if (nocat::allpads::makeOf(at.VendorID, at.ProductID) == nocat::allpads::kNintendoNamed) g_namedPaths.push_back(path);
+            if (firstTime(L"f" + path))
+                logLater(util::fmt("pads: a pad we have no layout for (%04X:%04X): it reaches the menu as the game gets it", unsigned(at.VendorID), unsigned(at.ProductID)));
+        }
         if (kind == kOther || !padCollection) {
             // Remembered as no pad only when the device answered (a read that failed is tried again at the next look).
             if (known && (kind == kOther || capsRead) && g_notPads.size() < 512) g_notPads.push_back(path);
@@ -350,11 +395,13 @@ bool scan(std::vector<Dev>& devs) {
         d.path = path;
         d.kind = kind;
         d.id = g_nextId++;
+        d.dongle = at.VendorID == 0x054C && at.ProductID == 0x0BA0;
         d.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                           FILE_FLAG_OVERLAPPED, nullptr);
         if (d.h == INVALID_HANDLE_VALUE) {
             // Hidden (HidHide) or held exclusively: then a remapper shows it as an XInput pad, read through ViceHook.
             // Tried again at every look (it may come free); said once.
+            shut = shut || familyOf(kind) == 1;
             if (firstTime(L"x" + path)) {
                 logLater(util::fmt("pads: a %s is connected but can't be opened for reading (hidden by HidHide, or held "
                                    "by another program): it reaches the menu if a remapper shows it as an Xbox pad",
@@ -373,6 +420,14 @@ bool scan(std::vector<Dev>& devs) {
     SetupDiDestroyDeviceInfoList(set);
     // Changed: a device came or went since the last look (a pad that can't be opened, tried again each time, isn't news).
     std::sort(paths.begin(), paths.end());
+    const auto anyOf = [&](const std::vector<std::wstring>& v) {
+        for (const std::wstring& x : v) if (std::binary_search(paths.begin(), paths.end(), x)) return true;
+        return false;
+    };
+    bool xinput = false;
+    for (const std::wstring& x : paths) xinput = xinput || icontains(x, L"ig_");  // Windows' mark for a pad XInput shows
+    g_foreign.store(!xinput && anyOf(g_foreignPaths));
+    g_shownFamily.store(shut ? 1 : !xinput && anyOf(g_namedPaths) ? 2 : 0);
     const bool changed = paths != g_lastPaths;
     g_lastPaths = std::move(paths);
     return changed;
@@ -395,8 +450,8 @@ void threadBody() {
         const bool idle = now > wanted && now - wanted > 3000;
         if (idle && (!g_emuOn.load() || instance::otherCopyOwns())) break;
         if (now >= nextScan) {
-            nextScan = now + 5000;  // pads come and go: look for new ones every 5 s (0.11.1: 2 s)
             if (scan(devs)) g_xinputNext = 0;  // a device came or went: is an XInput pad there now?
+            nextScan = now + (devs.empty() ? 2000 : 5000);  // pads come and go: look for new ones every 5 s, and sooner without any
         }
         // Start a read on every pad that has none running.
         for (Dev& d : devs) {
@@ -430,9 +485,9 @@ void threadBody() {
             }
             d.pending = false;
             State s;
-            const bool ok = d.kind == kSwitchPro ? parseSwitch(d.buf.data(), got, s)
-                                                 : parseSony(d.kind, d.buf.size(), d.buf.data(), got, s);
-            if (ok) publish(d.id, d.kind, s);
+            if (d.dongle && d.buf[0] == 0x01 && got >= 64 && (d.buf[31] & 0x04)) continue;  // no pad on it
+            const bool stays = familyOf(d.kind) == 2 && d.buf[0] == 0x3F;
+            if (parseAny(d.kind, d.buf.size(), d.buf.data(), got, s)) publish(d.id, d.kind, s, stays);
         }
         // Drop pads that went away (found again at the next look if they come back).
         for (size_t i = devs.size(); i-- > 0;)
@@ -519,10 +574,23 @@ void ensureThread() {
 //   inj: cmp rax,[r10+20h] / jae zero / movss xmm0,[rsi+4] / maxss xmm0,[r10+28h] / movss [rsi+4],xmm0 /
 //   movss xmm0,[rsi+8] / maxss xmm0,[r10+2Ch] / movss [rsi+8],xmm0 / zero: cmp rax,[r10+30h] / jae zeroR / xor r11d,r11d /
 //   mov [rsi+4],r11 / mov [rsi+0Ch],r11 / zeroR: cmp rax,[r10+38h] / jae done / xor r11d,r11d / mov [rsi+14h],r11 /
+//   (zeroR's jae and fall-through go to zeroT: cmp rax,[r10+58h] / jae done / xor r11d,r11d / mov [rsi+4],r11: the triggers
+//   alone, keepTriggers) /
 //   done: mov eax,ebx / add rsp,28h / pop rbx / pop rsi / ret
 // The three zeroed imm64 fields take d's address (kStubImm). (A stub of 0.10.2's first builds, without the triggers,
 // is left in place after a hot reload and called by the new one.)
 const unsigned char kStub[] = {
+    0x56, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xD6, 0x49, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41,
+    0xFF, 0x12, 0x89, 0xC3, 0x84, 0xDB, 0x74, 0x03, 0x48, 0x85, 0xF6, 0x0F, 0x84, 0x90, 0x00, 0x00, 0x00, 0x49, 0xBA, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0xFF, 0x52, 0x10, 0x49, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x49, 0x3B, 0x42, 0x08, 0x73, 0x07, 0x45, 0x8B, 0x5A, 0x18, 0x44, 0x21, 0x1E, 0x49, 0x3B, 0x42, 0x50, 0x73, 0x14,
+    0x45, 0x8B, 0x5A, 0x40, 0x44, 0x21, 0x1E, 0x49, 0x3B, 0x42, 0x48, 0x73, 0x07, 0x45, 0x8B, 0x5A, 0x44, 0x44, 0x09, 0x1E,
+    0x49, 0x3B, 0x42, 0x20, 0x73, 0x20, 0xF3, 0x0F, 0x10, 0x46, 0x04, 0xF3, 0x41, 0x0F, 0x5F, 0x42, 0x28, 0xF3, 0x0F, 0x11,
+    0x46, 0x04, 0xF3, 0x0F, 0x10, 0x46, 0x08, 0xF3, 0x41, 0x0F, 0x5F, 0x42, 0x2C, 0xF3, 0x0F, 0x11, 0x46, 0x08, 0x49, 0x3B,
+    0x42, 0x30, 0x73, 0x0B, 0x45, 0x31, 0xDB, 0x4C, 0x89, 0x5E, 0x04, 0x4C, 0x89, 0x5E, 0x0C, 0x49, 0x3B, 0x42, 0x38, 0x73,
+    0x07, 0x45, 0x31, 0xDB, 0x4C, 0x89, 0x5E, 0x14, 0x49, 0x3B, 0x42, 0x58, 0x73, 0x07, 0x45, 0x31, 0xDB, 0x4C, 0x89, 0x5E, 0x04, 0x89, 0xD8, 0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5E, 0xC3};
+// 0.13.1 to 0.14.x (no triggers-only zeroing): told apart after a hot reload, and replaced (hookReadingTable).
+const unsigned char kStubV4[] = {
     0x56, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xD6, 0x49, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41,
     0xFF, 0x12, 0x89, 0xC3, 0x84, 0xDB, 0x74, 0x03, 0x48, 0x85, 0xF6, 0x0F, 0x84, 0x83, 0x00, 0x00, 0x00, 0x49, 0xBA, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0xFF, 0x52, 0x10, 0x49, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -578,15 +646,18 @@ struct StubData {
     volatile uint32_t orBits;       // +68 0.13.0: buttons handed to the game ...
     volatile ULONGLONG orUntil;     // +72 ... while GetTickCount64() is below this
     volatile ULONGLONG gUntil;      // +80 0.13.1: gkeep and orBits apply only while GetTickCount64() is below this (#258)
+    volatile ULONGLONG zeroTUntil;  // +88 the triggers alone read 0 while below this (a shop menu opened here: keepTriggers)
 };
 static_assert(offsetof(StubData, until) == 8 && offsetof(StubData, now) == 16 && offsetof(StubData, keep) == 24 &&
                   offsetof(StubData, injUntil) == 32 && offsetof(StubData, injLT) == 40 && offsetof(StubData, injRT) == 44 &&
                   offsetof(StubData, zeroUntil) == 48 && offsetof(StubData, zeroRUntil) == 56 && offsetof(StubData, gkeep) == 64 &&
-                  offsetof(StubData, orBits) == 68 && offsetof(StubData, orUntil) == 72 && offsetof(StubData, gUntil) == 80,
+                  offsetof(StubData, orBits) == 68 && offsetof(StubData, orUntil) == 72 && offsetof(StubData, gUntil) == 80 &&
+                  offsetof(StubData, zeroTUntil) == 88,
               "the stub reads these offsets");
 constexpr size_t kStubV1DataSize = 48;  // an older copy's data block ends before zeroUntil
 constexpr size_t kStubV2DataSize = 64;  // 0.12.x's ends before gkeep
 constexpr size_t kStubV3DataSize = 80;  // 0.13.0's ends before gUntil
+constexpr size_t kStubV4DataSize = 88;  // 0.13.1's ends before zeroTUntil
 // 0.13.1 (#258): the combo guard holds this long past Kerosene's last frame. Longer than any frame of play, so a stutter
 // doesn't let a combo's first button through; short enough that a button pressed in the game's pause menu (which
 // stops Kerosene's frames) reaches it.
@@ -602,6 +673,7 @@ bool g_filterEnabled = true;     // settings.ini pad_game_filter
 bool g_emuEnabled = true;        // settings.ini pad_emulation
 bool g_keysEnabled = true;       // settings.ini menu_keys_only
 bool g_driveEnabled = true;      // settings.ini keyboard_driving
+bool g_padInput = true;          // settings.ini pad_input
 void* g_giInput = nullptr;       // the layer's IGameInput, created once through the game's import and kept
 bool g_giUnreachable = false;    // no GameInputCreate to be had (said in the log)
 bool g_giPadDone = false;        // the gamepad reading's table has the pad filter (or it can't: said in the log)
@@ -613,6 +685,7 @@ ULONGLONG g_lastKeep = 0;        // the last frame keepFromGame was asked for (t
 // 0.12.0: the camera modes (Spooner Mode, the Detached Freecam, Ghost Observer, Noclip) keep the whole pad from the game
 // (keepCameraPad): every button, the triggers and the left stick (and the right stick), so a frozen character doesn't
 // walk on the spot. The emulated Xbox pad is written on the reader thread, hence the atomics.
+bool g_camAsked = false;  // keepCameraPad was called since the last tick
 ULONGLONG g_camKeepAt = 0;                      // the last frame keepCameraPad was asked for (script thread)
 std::atomic<ULONGLONG> g_camEmuUntil{0};        // the emulated pad's buttons, triggers and left stick read 0 until then
 std::atomic<bool> g_camEmuRight{false};         // ... and its right stick
@@ -657,12 +730,17 @@ void* stubV3Orig(void* code) {  // 0.13.0's stub (a combo guard with no end, #25
     auto* d = static_cast<StubData*>(stubDataOf(code, kStubV3, sizeof(kStubV3), kStubOldImm, 3));
     return d && readable(d, kStubV3DataSize) && d->magic == kMagic ? d->orig : nullptr;
 }
+void* stubV4Orig(void* code) {  // 0.13.1's stub (the triggers only with the left stick)
+    auto* d = static_cast<StubData*>(stubDataOf(code, kStubV4, sizeof(kStubV4), kStubImm, 3));
+    return d && readable(d, kStubV4DataSize) && d->magic == kMagic ? d->orig : nullptr;
+}
 // The layer's own function under any stub of Kerosene's.
 void* layerFn(void* fn) {
     if (StubData* d = stubAt(fn)) return d->orig;
     if (void* o = stubV1Orig(fn)) return o;
     if (void* o = stubV2Orig(fn)) return o;
     if (void* o = stubV3Orig(fn)) return o;
+    if (void* o = stubV4Orig(fn)) return o;
     return fn;
 }
 
@@ -699,6 +777,7 @@ StubData* makeStub(void* orig, void** codeOut) {
     d->orBits = 0;
     d->orUntil = 0;
     d->gUntil = 0;
+    d->zeroTUntil = 0;
     void* code = d->now ? makeCode(kStub, sizeof(kStub), kStubImm, 3, d) : nullptr;
     if (!code) {
         VirtualFree(d, 0, MEM_RELEASE);
@@ -927,6 +1006,7 @@ bool hookReadingTable(void** vtbl) {
     // place, calling what it called (the old one stays in memory, unused).
     if (void* o = stubV1Orig(cur)) cur = o;
     else if (void* o2 = stubV2Orig(cur)) cur = o2;  // 0.13.0: 0.12.x's can't guard a combo: replaced the same way
+    else if (void* o4 = stubV4Orig(cur)) cur = o4;
     else if (void* o3 = stubV3Orig(cur)) {           // 0.13.1: 0.13.0's guard never lapses (#258): replaced too,
         static_cast<StubData*>(stubDataOf(cur, kStubV3, sizeof(kStubV3), kStubOldImm, 3))->gkeep = ~0u;  // let go first
         cur = o3;
@@ -1095,15 +1175,25 @@ void readSettings() {
     g_emuForce.store(emulation == 2);
     g_keysEnabled = ini.geti("menu_keys_only", 1) != 0;
     g_driveEnabled = ini.geti("keyboard_driving", 1) != 0;
+    g_padInput = ini.geti("pad_input", 1) != 0;
+    if (!g_padInput) {
+        // 0.14.5 (#341, its CodeRabbit review): and no Xbox pad emulation, as with pad_emulation=0. It needs the HID
+        // reader, and its check keeps buttons from the game with the menu open; a pad the layer doesn't read itself
+        // needs DS4Windows or Steam Input.
+        g_emuEnabled = false;
+        util::log("pads: pad_input=0: no pad opens or moves the menu or fires a hotkey, and none of its buttons is kept "
+                  "from the game; the menu and every hotkey are keyboard only. No Xbox pad emulation either: a pad the "
+                  "layer doesn't read itself needs DS4Windows or Steam Input");
+    }
     if (!g_driveEnabled)
         util::log("keyboard: keyboard_driving=0: W and S aren't added as the throttle and brake when the layer leaves them out");
     if (!g_keysEnabled)
         util::log("keyboard: menu_keys_only=0: the whole keyboard is kept from the game while the menu is open (as before 0.10.2)");
     if (!g_filterEnabled)
         util::log("pads: pad_game_filter=0: the game's GameInput isn't filtered (ViceHook still blocks XInput and SDL)");
-    if (!g_emuEnabled)
+    if (emulation == 0)  // 0.14.5 (#341): pad_input=0 says its own
         util::log("pads: pad_emulation=0: a pad the layer doesn't read isn't shown to it as an Xbox pad");
-    if (g_emuForce.load())
+    if (g_emuForce.load() && g_padInput)
         util::log("pads: pad_emulation=2: a pad is shown to the layer as an Xbox pad even when the layer's program says it "
                   "reads that kind of pad itself (for a layer whose own reader is switched off in a way Kerosene can't see)");
 }
@@ -1686,7 +1776,7 @@ const OwnReader kOwnReaders[] = {
     {"a Sony pad on raw HID", kSonyBits, {"VICTORY_HID_PADS", nullptr, nullptr},
      "a PlayStation reader of its own (foxhound's)"},
     // darner's and kilo-nvidia's generic HID reader: other pads, Switch Pro included (by its Nintendo layout).
-    {"generic pad disconnected", 1u << kSwitchPro, {"DARNER_GENERIC_PADS", "VICTORY_GENERIC_PADS", nullptr},
+    {"generic pad disconnected", (1u << kSwitchPro) | kOtherBits, {"DARNER_GENERIC_PADS", "VICTORY_GENERIC_PADS", nullptr},
      "a generic pad reader of its own (darner's), which reads Switch Pro pads"},
 };
 constexpr int kOwnReaderCount = int(sizeof(kOwnReaders) / sizeof(kOwnReaders[0]));
@@ -1741,7 +1831,7 @@ void layerLook(ULONGLONG now) {
     said = true;
     g_layerOwn.store(own);
     std::string kinds;
-    for (Kind k : {kDs4, kDualSense, kSwitchPro})
+    for (Kind k : {kDs4, kDualSense, kSwitchPro, kDs4Like, kDualSenseLike, kSwitchLike, kSwitchWired, kJoyLeft, kJoyRight})
         if (own & kindBit(k)) kinds += std::string(kinds.empty() ? "" : ", ") + kindName(k);
     if (!kinds.empty())
         util::log("pads: %s. It reads these itself, so Kerosene never shows them to it as an Xbox pad: %s%s", why.c_str(),
@@ -1861,7 +1951,7 @@ void layerReadsKind(Kind k, const char* how) {
 }
 
 void emuTick() {
-    if (!g_emuEnabled || g_emuMode == kEmuOff) return;
+    if (!g_emuEnabled || !g_padInput || g_emuMode == kEmuOff) return;  // pad_input=0: no reading to show the layer
     const ULONGLONG now = GetTickCount64();
     layerLook(now);
     const WORD rising = WORD(g_hidButtons & ~g_emuPrevButtons);
@@ -1994,8 +2084,10 @@ void driveStep(bool w, bool s, ULONGLONG now) {
 // Script thread, every frame (natives are safe here).
 void driveAssist() {
     if (!g_driveEnabled || g_driveFault || g_stubs.empty() || !g_giInput) return;
-    const bool keys = !g_allKeysLast && gameInFront();
-    const bool w = keys && GetAsyncKeyState('W') < 0, s = keys && GetAsyncKeyState('S') < 0;
+    // The game window's own key messages, not GetAsyncKeyState: after an Alt-Tab with W or S held Windows can go on saying it is, and the
+    // car braked or drove off by itself (#611). Not while a chat is typed in either.
+    const bool keys = !g_allKeysLast && gameInFront() && !ui::chatTyping();
+    const bool w = keys && ui::keyMessageDown('W'), s = keys && ui::keyMessageDown('S');
     driveStep(w, s, GetTickCount64());
 }
 
@@ -2027,6 +2119,7 @@ void keyCheckRead(int vk, KeyCheck* o) {
         reinterpret_cast<GiReleaseFn>(vt[2])(r);
     }
     r = nullptr;
+    if (!g_padInput) return;  // 0.14.5 (#341, CodeRabbit): settings.ini pad_input=0: not the game's pad either
     if (SUCCEEDED(current(g_giInput, kKindGamepad, nullptr, &r)) && r) {
         void** vt = *static_cast<void***>(r);
         uint32_t st[7] = {};
@@ -2069,7 +2162,7 @@ void keyCheck(bool menuOpen) {
     for (int i = 0; i < o.keys && i < 8; ++i)
         keys += (i ? " " : "") + (o.vks[i] >= 'A' && o.vks[i] <= 'Z' ? std::string(1, char(o.vks[i])) : util::fmt("0x%02X", o.vks[i]));
     const std::string pad = o.pad ? util::fmt("buttons 0x%04X, LT %.2f, RT %.2f, left stick %.2f %.2f", o.buttons, o.lt, o.rt, o.lx, o.ly)
-                                  : std::string("no pad reading");
+                                  : std::string(g_padInput ? "no pad reading" : "not read (pad_input=0)");
     util::log("keyboard check (menu open, %c held): the layer's GetAsyncKeyState says %s; Windows' (through ViceHook) %s; "
               "the game's keyboard reading: %s; the game's pad: %s", vk, yn(o.layer), yn(o.user32), keys.c_str(), pad.c_str());
 }
@@ -2078,7 +2171,14 @@ void keyCheck(bool menuOpen) {
 
 // ==============================================================================================================
 
+// settings.ini pad_input (on unless it says 0). Off: util::padState reads nothing and every keep below is a no-op.
+bool enabled() {
+    readSettings();
+    return g_padInput;
+}
+
 bool readHid(util::Pad* io, int* family) {
+    if (!enabled()) return false;  // before the reader thread: it is never started
     ensureThread();
     g_hidButtons = 0;
     if (g_open.load() == 0) return false;
@@ -2087,18 +2187,53 @@ bool readHid(util::Pad* io, int* family) {
     bool any = false;
     int fam = -1;
     for (const Latest& l : g_latest) {
-        if (now > l.at && now - l.at > 500) continue;  // a pad that's on reports many times a second
+        if (!l.there(now)) continue;
         any = true;
         const State& s = l.state;
         io->buttons |= s.buttons;
         io->leftTrigger = std::max(io->leftTrigger, s.lt), io->rightTrigger = std::max(io->rightTrigger, s.rt);
         if (std::abs(int(s.lx)) + std::abs(int(s.ly)) > std::abs(int(io->lx)) + std::abs(int(io->ly))) io->lx = s.lx, io->ly = s.ly;
         if (std::abs(int(s.rx)) + std::abs(int(s.ry)) > std::abs(int(io->rx)) + std::abs(int(io->ry))) io->rx = s.rx, io->ry = s.ry;
-        if (s.buttons && fam < 0) fam = familyOf(l.kind);  // the pad being pressed decides the labels
+        if ((s.buttons || s.lt > 40 || s.rt > 40) && fam < 0) fam = familyOf(l.kind);  // the pad being pressed decides the labels
         if (s.buttons && emulable(l.kind)) g_hidButtons |= s.buttons, g_hidKind = l.kind;  // for emuTick
     }
     if (family && fam >= 0) *family = fam;
     return any;
+}
+
+int shownFamily() { return g_shownFamily.load(); }
+
+// A pad we have no layout for, as the layer hands it to the game. The layer makes such a pad from the keyboard and the mouse too: nothing counts
+// while a key is down or just was, and the sticks only once a button of it was pressed.
+bool foreignPad(util::Pad* out) {
+    static ULONGLONG s_at = 0, s_key = 0;
+    static util::Pad s_pad{};
+    static bool s_there = false, s_used = false;
+    if (!enabled() || !g_foreign.load() || !g_giInput) return s_used = false;
+    const ULONGLONG now = GetTickCount64();
+    if (now - s_at >= 8) {
+        s_at = now;
+        for (int k = 1; k < 255; ++k)  // the pad keys (0xC3 to 0xDA) are no keyboard's
+            if ((k < 0xC3 || k > 0xDA) && (GetAsyncKeyState(k) & 0x8000)) { s_key = now; s_used = false; break; }
+        s_pad = util::Pad{};
+        uint32_t s[7];
+        s_there = giLayerPadGuarded(s) == 1;
+        if (s_there && now - s_key > 150) {
+            static const struct { uint32_t gi; WORD xi; } kMap[] = {{1, 0x10}, {2, 0x20}, {4, 0x1000}, {8, 0x2000}, {0x10, 0x4000}, {0x20, 0x8000}, {0x40, 1}, {0x80, 2}, {0x100, 4},
+                                                                    {0x200, 8}, {0x400, 0x100}, {0x800, 0x200}, {0x1000, 0x40}, {0x2000, 0x80}};
+            float f[6];
+            std::memcpy(f, s + 1, sizeof(f));
+            for (const auto& m : kMap) if (s[0] & m.gi) s_pad.buttons = WORD(s_pad.buttons | m.xi);
+            s_pad.leftTrigger = BYTE(std::clamp(f[0], 0.f, 1.f) * 255), s_pad.rightTrigger = BYTE(std::clamp(f[1], 0.f, 1.f) * 255);
+            if (s_pad.buttons || s_pad.leftTrigger > 40 || s_pad.rightTrigger > 40) s_used = true;
+            if (s_used) {
+                s_pad.lx = SHORT(std::clamp(f[2], -1.f, 1.f) * 32767), s_pad.ly = SHORT(std::clamp(f[3], -1.f, 1.f) * 32767);
+                s_pad.rx = SHORT(std::clamp(f[4], -1.f, 1.f) * 32767), s_pad.ry = SHORT(std::clamp(f[5], -1.f, 1.f) * 32767);
+            }
+        }
+    }
+    *out = s_pad;
+    return s_there && s_used;
 }
 
 int connectedFamily() {
@@ -2106,7 +2241,7 @@ int connectedFamily() {
     const ULONGLONG now = GetTickCount64();
     bool sony = false, nintendo = false;
     for (const Latest& l : g_latest) {
-        if (now > l.at && now - l.at > 500) continue;
+        if (!l.there(now)) continue;
         sony = sony || familyOf(l.kind) == 1;
         nintendo = nintendo || familyOf(l.kind) == 2;
     }
@@ -2126,8 +2261,8 @@ bool drivingMask(unsigned int hide) {
     static bool owned = false;
     const ULONGLONG now = GetTickCount64();
     const bool menuOpen = g_lastKeep && now - g_lastKeep < 110;
-    const bool camera = g_camKeepAt && now - g_camKeepAt < 100;
-    if (!g_filterEnabled || g_stubs.empty() || menuOpen || camera) {
+    const bool camera = g_camKeepAt != 0;
+    if (!g_padInput || !g_filterEnabled || g_stubs.empty() || menuOpen || camera) {
         owned = false;
         return false;
     }
@@ -2147,6 +2282,7 @@ bool drivingMask(unsigned int hide) {
 }
 
 void keepFromGame() {
+    if (!enabled()) return;  // settings.ini pad_input=0: the pad is the game's
     const ULONGLONG now = GetTickCount64(), until = now + 400;
     g_lastKeep = now;
     if (g_filterEnabled)
@@ -2158,10 +2294,13 @@ void keepFromGame() {
 }
 
 void keepCameraPad(bool rightStick) {
+    if (!enabled()) return;  // settings.ini pad_input=0: the pad is the game's
     const ULONGLONG now = GetTickCount64(), until = now + 400;
     g_camKeepAt = now;
+    g_camAsked = true;
     if (!g_filterEnabled) return;  // settings.ini pad_game_filter=0: the game's pad is left alone
     for (StubData* d : g_stubs) {
+        d->orUntil = 0;  // nor one the combo guard was handing on
         d->keep = 0;  // every button (the menu's own reading is Kerosene's, not the game's)
         d->until = until;
         d->zeroUntil = until;
@@ -2171,7 +2310,15 @@ void keepCameraPad(bool rightStick) {
     g_camEmuUntil.store(until);
 }
 
-bool cameraPadKept() { return g_filterEnabled && !g_stubs.empty(); }
+// Only the triggers: the shop menus opened here zoom with them, and the game's own shop camera took the picture every other frame
+// while one was held. Its menu needs everything else, the left stick too.
+void keepTriggers() {
+    if (!g_padInput || !g_filterEnabled) return;  // settings.ini pad_input=0: the pad is the game's
+    const ULONGLONG until = GetTickCount64() + 200;
+    for (StubData* d : g_stubs) d->zeroTUntil = until;
+}
+
+bool cameraPadKept() { return g_padInput && g_filterEnabled && !g_stubs.empty(); }
 
 // 0.13.0, the pad combo guard (ui.cpp, every frame): XInput bits to GameInput's, and back (layerButtons).
 const struct { uint32_t x, gi; } kGiMap[] = {
@@ -2189,8 +2336,46 @@ uint32_t xinputBits(uint32_t gi) {
 }
 // 0.13.1 (#258): the guard holds only kGuardLapseMs past the last call, so it lets go by itself when Kerosene's frames
 // stop (the game's pause menu, its map and settings, a load) or Kerosene goes away; and with nothing to keep, it's off.
+uint32_t g_wheelHide = 0;
+ULONGLONG g_wheelUntil = 0;
+uint32_t g_worldHide = 0;
+ULONGLONG g_worldUntil = 0;
+uint32_t wheelButtons() { const ULONGLONG now = GetTickCount64(); return (now < g_wheelUntil ? g_wheelHide : 0) | (now < g_worldUntil ? g_worldHide : 0); }
+bool nocatWorldPad(uint32_t hide) {
+    if (!g_padInput || !g_filterEnabled || g_stubs.empty()) { g_worldHide = 0; return false; }
+    const ULONGLONG now = GetTickCount64();
+    const uint32_t gone = giBits(g_worldHide & ~hide & ~(now < g_wheelUntil ? g_wheelHide : 0)), kept = giBits(hide);
+    if (!hide && !g_worldHide) return true;
+    g_worldHide = hide;
+    g_worldUntil = hide ? now + kGuardLapseMs : 0;
+    for (StubData* d : g_stubs) {
+        if (d->gUntil <= now) d->orBits = 0, d->orUntil = 0, d->gkeep = ~0u;
+        d->orBits = d->orBits & ~kept;
+        d->gkeep = (d->gkeep | gone) & ~kept;
+        if (hide) d->gUntil = std::max(ULONGLONG(d->gUntil), now + kGuardLapseMs);
+    }
+    return true;
+}
+bool wheelPad(uint32_t hide, bool rightStick) {
+    if (!g_padInput || !g_filterEnabled || g_stubs.empty()) { g_wheelHide = 0; return false; }
+    if (!hide && !g_wheelHide && !rightStick) return true;
+    const ULONGLONG now = GetTickCount64();
+    const uint32_t gone = giBits(g_wheelHide & ~hide), kept = giBits(hide);
+    g_wheelHide = hide;
+    g_wheelUntil = hide ? now + kGuardLapseMs : 0;
+    for (StubData* d : g_stubs) {
+        if (rightStick) d->zeroRUntil = std::max(ULONGLONG(d->zeroRUntil), now + 200);
+        if (d->gUntil <= now) d->orBits = 0, d->orUntil = 0, d->gkeep = ~0u;  // the guard's own have lapsed
+        d->orBits = d->orBits & ~kept;
+        d->gkeep = (d->gkeep | gone) & ~kept;
+        if (hide) d->gUntil = std::max(ULONGLONG(d->gUntil), now + kGuardLapseMs);
+    }
+    return true;
+}
 bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) {
-    if (!g_filterEnabled || g_stubs.empty()) return false;
+    if (!g_padInput || !g_filterEnabled || g_stubs.empty()) return false;
+    hide |= wheelButtons(), pass &= ~wheelButtons();
+    if (g_camKeepAt) pass = 0;  // a camera mode has the whole pad: nothing is handed on
     const uint32_t keep = ~giBits(hide), bits = giBits(pass);
     const ULONGLONG now = GetTickCount64();
     const ULONGLONG until = pass && passMs ? now + passMs : 0;
@@ -2212,7 +2397,7 @@ bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) {
 bool g_layerButtonsFault = false;
 bool layerButtons(uint32_t* xinput) {
     *xinput = 0;
-    if (g_layerButtonsFault || !g_filterEnabled || !g_giInput || g_stubs.empty()) return false;
+    if (g_layerButtonsFault || !g_padInput || !g_filterEnabled || !g_giInput || g_stubs.empty()) return false;
     uint32_t gi = 0;
     const int r = giLayerButtonsGuarded(&gi);
     if (r < 0) {
@@ -2228,7 +2413,7 @@ bool layerButtons(uint32_t* xinput) {
 
 void tick() {
     static bool said = false;
-    if (!said) {
+    if (!said && enabled()) {
         said = true;
         HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
         const bool padApi = vh && GetProcAddress(vh, "getPadState");
@@ -2245,10 +2430,13 @@ void tick() {
     readSettings();
     // 0.12.0: no camera mode asked for the pad last frame: the game's buttons are its own again but the menu's (the
     // zeroing lapses by itself 0.4 s after the last ask, as the buttons do).
-    if (g_camKeepAt && GetTickCount64() - g_camKeepAt > 60) {
+    // By the frame, not only by the clock: a slow frame lets nothing through before the camera mode asks again.
+    if (g_camKeepAt && !g_camAsked && GetTickCount64() - g_camKeepAt > 60) {
         g_camKeepAt = 0;
-        for (StubData* d : g_stubs) d->keep = ~kGiNav;
+        g_camEmuUntil.store(0);
+        for (StubData* d : g_stubs) d->keep = ~kGiNav, d->zeroUntil = 0, d->zeroRUntil = 0;
     }
+    g_camAsked = false;
     keyCheck(g_menuKeysAsked);  // with the menu open: where a held W, A, S or D gets to (a few log lines per run)
     g_menuKeysAsked = false;
     publishKeys();  // last frame's keyboard requests (pads::block)
@@ -2259,7 +2447,11 @@ void tick() {
     driveAssist();
 }
 
+ULONGLONG g_navAt = 0;
+bool navTaken() { return GetTickCount64() - g_navAt < 150; }
 void block(uint32_t what) {
+    if (what & VH_BLOCK_PAD_NAV) g_navAt = GetTickCount64();
+    if (!enabled()) what &= ~uint32_t(VH_BLOCK_PAD_NAV);  // settings.ini pad_input=0: neither ViceHook's block nor ours
     uint32_t vh = what & VH_BLOCK_PAD_NAV;
     if (what & VH_BLOCK_KEYBOARD) {
         vh |= VH_BLOCK_KEYBOARD;  // ViceHook's too (GetAsyncKeyState for every caller), as before
@@ -2273,6 +2465,7 @@ void block(uint32_t what) {
             g_menuKeysAsked = true;
         } else {
             vh |= VH_BLOCK_KEYBOARD;  // no keyboard filter in this layer: the whole keyboard, as before 0.10.2
+            g_allKeysReq = true;      // ... and no W / S in the driver's seat while every key is kept
         }
     }
     if (vh) blockGameInput(vh);
@@ -2303,8 +2496,11 @@ void shutdown() {
 #else  // not Windows (tests/sim): no HID, no GameInput
 
 namespace pads {
+bool enabled() { return true; }
 bool readHid(util::Pad*, int*) { return false; }
 int connectedFamily() { return 0; }
+int shownFamily() { return 0; }
+bool foreignPad(util::Pad*) { return false; }
 void padSeen() {}
 void keepFromGame() {}
 int g_simCamKeep = 0;           // frames a camera mode kept the pad from the game (sim.cpp)
@@ -2315,6 +2511,10 @@ bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) { g_simGuardHide = 
 uint32_t g_simLayerButtons = 0;  // 0.13.1: what the simulated layer hands the game beyond the pad (its stand-in pad)
 bool g_simLayerPad = false;      // ... and whether it has a gamepad reading at all
 bool layerButtons(uint32_t* xinput) { *xinput = g_simLayerPad ? g_simLayerButtons : 0; return g_simLayerPad; }
+void keepTriggers() {}
+bool wheelPad(uint32_t, bool) { return true; }
+uint32_t wheelButtons() { return 0; }
+bool navTaken() { return false; }
 bool cameraPadKept() { return true; }  // the simulated game reads no pad of its own: nothing turns twice
 void tick() {}
 void block(uint32_t what) {  // the simulator: ViceHook's flags (no keyboard filter here, so the menu's keys are every key)
@@ -2334,3 +2534,4 @@ void shutdown() {}
 }  // namespace pads
 
 #endif
+

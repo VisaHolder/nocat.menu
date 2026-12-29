@@ -12,6 +12,15 @@
 // page (Search All), and kept from everything else while open (the game window's key messages too); rows named by where
 // they are (RowRef, each page's chain of links) for Favorites and Search All; / and = as the menu's keys.
 #include "kerosene.h"
+namespace vsaved { int nocatPreviewShown(); bool nocatShooting(); bool nocatCover(int* car, int* all, float* part); int nocatPhoto(const std::string& name, double now); int nocatPhotoProgress(); std::vector<std::string> nocatFacts(const std::string& name); bool nocatCarView(const std::string& name, float x, float y, float w, float h, float winW, float winH, float opacity); void nocatCarViewHide(); }  // nocat: the garage car picture window
+namespace nocat::carmenu { int root(); }
+#include "tap_rescue.h"
+#include "dpad_axis.h"
+#if defined(_WIN32) && defined(NOCAT_SEH)
+#include <xinput.h>  // 0.14.2 (#335): the pad tap thread's XINPUT_STATE (no import: looked up by ordinal)
+#endif
+#include "toast_layout.h"
+#include "window_chain.h"
 #include <atomic>
 #include <cctype>
 #include <cstring>
@@ -26,7 +35,10 @@
 #include <map>
 #include <unordered_set>
 #include <mutex>
+#include "../ported/ported_allpads.h"
 
+namespace nocat::nearcar { int padCombo(); bool padTaken(int combo); }
+namespace nocat::modes { int padChords(); }  // the buttons the running game mode uses with LB held (ported_modes.cpp)
 namespace ui {
 
 Settings settings;
@@ -67,6 +79,7 @@ const Accent kAccents[] = {
     X(On, 0x3CF5BEFF, "toggle_on") X(Off, 0x857C99FF, "toggle_off") X(TrackOff, 0x2C2639FF, "toggle_track") \
     X(Exp, 0xFFB547FF, "badge_exp") X(NA, 0x7A7290FF, "badge_na") X(Border, 0x00000000, "border_color") \
     X(New, 0x00000000, "badge_new") /* 0: the theme's accent */ \
+    X(SelectedArrow, 0x00000000, "selected_arrow") /* 0: arrow_text, else the accent */ \
     X(Sel, 0x00000000, "selection_color") X(Glow, 0x00000000, "glow_color")
 #define KEROSENE_THEME_SIZES(X) \
     X(BannerH, 0.088f, "banner_height") X(TitleH, 0.036f, "title_height") X(CrumbH, 0.024f, "breadcrumb_height") \
@@ -533,6 +546,7 @@ struct FontSlot {
     bool pricedown = false;
 };
 std::vector<FontSlot> g_fonts{FontSlot{"segoe"}};
+int g_lookFont[3] = {-1, -1, -1};  // nocat: Inter regular, medium and the title weight (applyTheme makes them)
 int g_font = 0;                 // the slot text() and estW() use now (TextScope)
 float g_textDy = 0.f;           // ... and how far its text moves down (a part's _text_offset)
 struct VhText {
@@ -590,6 +604,7 @@ FontAsk fontAsk(const std::string& given) {
     }
     return a;
 }
+#include "../nocat/fontcap.inl"
 int fontSlot(const std::string& given, std::string* why) {
     const FontAsk ask = fontAsk(given);
     auto say = [why](const std::string& m) { *why += (why->empty() ? "" : "; ") + m; };  // every reason, in order
@@ -646,7 +661,7 @@ int fontSlot(const std::string& given, std::string* why) {
         say(name + ": ViceHook couldn't load it as a font: " + (builtIn >= 0 ? "drawn as it comes" : "Segoe UI instead"));
         return builtIn >= 0 ? builtInSlot() : 0;
     }
-    const float cap = builtIn >= 0 ? kBuiltIn[builtIn].cap : 0.74f;
+    const float cap = builtIn >= 0 ? kBuiltIn[builtIn].cap : capCentreOf(target, file, ask.weight);
     const std::string slotKey = (file ? util::lower(target) : k) + style;  // a file by its whole path: one slot a theme
     for (size_t i = 0; i < g_fonts.size(); ++i) if (g_fonts[i].key == slotKey) return int(i);
     g_fonts.push_back(FontSlot{slotKey, id, cap, 1.f});
@@ -740,6 +755,14 @@ void buildStyles(const util::Ini* ini, float textScale, float sizeScale) {
     for (Style& s : g_styles) s = Style{};
     g_wide = ThemeWide{};
     g_fonts.resize(1);
+    // nocat: the menu's own fonts first, every time: the list starts empty with each theme, so the slots of the last one are other fonts now. 0 (Segoe UI) when one can't be had.
+    static const char* const kLook[] = {"regular", "medium", "title"};
+    for (int i = 0; i < 3; ++i) {
+        std::string mwhy;
+        const int was = g_lookFont[i];
+        g_lookFont[i] = fontSlot(util::toUtf8(util::dataDir()) + "ui2\\inter_" + kLook[i] + ".ttf", &mwhy);
+        if (was != g_lookFont[i]) util::log("ui: menu font %s: slot %d, %s", kLook[i], g_lookFont[i], mwhy.empty() ? "made" : mwhy.c_str());
+    }
     g_textScaleNow = textScale, g_sizeScaleNow = sizeScale, g_cornerNow = 0.f;
     g_fontNow.clear();
     for (std::string& f : g_fontGroupNow) f.clear();
@@ -1290,33 +1313,18 @@ const PanelLook& panelLook() {
 
 // 0.13.5: where the menu is and how wide: the theme's menu_x, menu_y and menu_width (a fraction of the screen up to 1,
 // else pixels at 1080p) and menu_scale, else the player's Position X / Y and Menu Width.
-namespace phone {
-constexpr float W = 560.f, H = 1040.f;
-float ux(float v) { return v * settings.menuSize / (1080.f * winAspect()); }  // pixels at 1080p, times Menu Size
-float uy(float v) { return v * settings.menuSize / 1080.f; }
-bool on() { return settings.menuStyle != 2; }  // 0 not asked yet, 1 the phone, 2 a normal menu
-float fade();  // 0 closed, 1 open (phone.inl)
-float X() { const float edge = 40.f / (1080.f * winAspect()); return settings.menuSide == 1 ? 1.f - ux(W) - edge : edge; }
-float Y() {
-    const float t = 1.f - fade(), ease = 1.f - t * t * t;
-    return std::max(0.f, std::min(40.f / 1080.f, 1.f - uy(H))) - (1.f - ease) * uy(H + 60.f);
-}
-}  // namespace phone
 float menuX() {
     ensureTheme();
-    if (phone::on()) return phone::X() + phone::ux(21.f);
     const float v = g_wide.menuX;
     return v < 0.f ? settings.x : v <= 1.f ? v : v / (1080.f * winAspect());  // pixels at 1080p
 }
 float menuY() {
     ensureTheme();
-    if (phone::on()) return phone::Y() + phone::uy(74.f);
     const float v = g_wide.menuY;
     return v < 0.f ? settings.y : v <= 1.f ? v : v / 1080.f;
 }
 float menuWidth() {
     ensureTheme();
-    if (phone::on()) return phone::ux(phone::W - 42.f);
     if (settings.menuSize > 0.f) return std::min(0.6f, (S(PMenu).width >= 0.f ? S(PMenu).width / (1080.f * winAspect()) : settings.width) * settings.menuSize);
     const Style& m = S(PMenu);
     float base = settings.width;
@@ -1399,6 +1407,7 @@ std::string pageName(int id) {
     return m.image.empty() ? m.title : m.image;
 }
 
+std::string (*g_words)(const std::string& text, bool label, const std::string& page) = nullptr;  // ported/ported_tidy.cpp
 static Item& addItem(Menu& m, Type t, std::string label, std::string desc) {
     m.items.emplace_back();
     Item& it = m.items.back();
@@ -1406,6 +1415,7 @@ static Item& addItem(Menu& m, Type t, std::string label, std::string desc) {
     it.key = label;
     it.label = i18n::tr(label);
     it.desc = i18n::tr(desc);
+    if (g_words) it.label = g_words(it.label, true, m.title), it.desc = g_words(it.desc, false, m.title);
     return it;
 }
 Menu& Menu::action(std::string l, std::string d, std::function<void()> fn) {
@@ -1448,6 +1458,10 @@ Menu& Menu::noWrap() { if (!items.empty()) items.back().wrap = false; return *th
 Menu& Menu::onEnter(std::function<void()> fn) { if (!items.empty()) items.back().enter = std::move(fn); return *this; }
 Menu& Menu::noSave() { if (!items.empty()) items.back().remember = false; return *this; }
 Menu& Menu::quietRestore() { if (!items.empty()) items.back().quiet = true; return *this; }
+Menu& Menu::optionKeys(std::function<std::string(int)> key, std::function<void(int)> show) {
+    if (!items.empty()) items.back().optKey = std::move(key), items.back().showOpt = std::move(show);
+    return *this;
+}
 Menu& Menu::keyNames() { if (!items.empty()) items.back().rawOpts = true; return *this; }
 Menu& Menu::saveAs(std::string key) { if (!items.empty()) items.back().key = std::move(key); return *this; }
 Menu& Menu::markNew(const char* version) { if (!items.empty()) items.back().newIn = version; return *this; }
@@ -1723,6 +1737,14 @@ static Chain chainFor(int id) {
 
 void push(int id) {
     if (id < 0 || id >= int(g_menus.size())) return;
+    // 0.15.0 (#411): the Main Menu goes under the first page, whoever opens it (a key binding, before the menu was opened
+    // once): without it Back had nowhere to go, and the page was the menu's first one until a restart.
+    if (g_nav.empty() && id != 0) {
+        Chain chain = std::move(g_pushChain);  // it's the page's, not the Main Menu's
+        g_pushChain = nullptr;
+        push(0);
+        g_pushChain = std::move(chain);
+    }
     if (thisVersion(g_menus[size_t(id)].newIn)) seeNew(pageId(id));  // a new page, opened: its NEW tag has done its job
     Chain chain = chainFor(id);
     runRebuild(id);
@@ -1791,10 +1813,169 @@ bool isModifier(int vk) {
            vk == VK_RMENU || vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT;
 }
 bool g_usingPad = false;
+std::atomic<bool> g_keySeen{false};  // a key was pressed: before that, a pad that is there is what is used
 util::Pad g_padRaw{};      // 0.13.5: the reading pollPad got this frame (addons' pad_state, input.cpp)
 bool g_padRawAny = false;
 DWORD g_pollPressAt[256] = {};      // when the direct pad poll counted a press (GetTickCount)
 DWORD g_handlerPressAt[256] = {};   // when ViceHook's keyboard handler counted one
+
+// 0.14.2 (#335): presses between two of ViceHook's key reads (tap_rescue.h). ViceHook reads keys and pads once a script
+// frame, 12 to 40 times a second on many PCs, so a quick tap could fall between two reads and never reach the menu
+// ("press twice"). The game window's key messages (guardProc, below; each press and release, with the time Windows
+// took it) and Xbox pads read from XInput on a thread of Kerosene's own (padTapMain) catch every tap; the menu gets the
+// ones ViceHook didn't show it. Only the menu's own keys: its moves while it's open, and the key that opens it.
+taps::Rescue g_rescue;                    // script thread: the presses ViceHook gave
+std::atomic<bool> g_rescueKey[256];       // the keys taps are kept for (set on the script thread)
+std::mutex g_tapMx;                       // the finished taps, from the window's thread and the pad thread
+std::vector<taps::Tap> g_tapQueue;
+taps::Edges g_msgEdges;                   // the window's key messages (under g_tapMx)
+std::atomic<bool> g_legacyKeys{false};    // the window gets WM_KEYDOWN (else its raw input is read for keys)
+std::atomic<bool> g_consoleMaybe{false};  // ViceHook's console key pressed: no keys reach plugins until it's closed
+std::atomic<int> g_consoleKey{0xC0};      // VK_OEM_3 (`) unless ViceHook.ini has another
+std::atomic<uint32_t> g_consoleAt{0};     // when it was pressed (GetTickCount)
+int g_rescued = 0;                        // taps given to the menu this session (logged the first few times)
+// #386: the pad thread's press numbers (taps::Debounce's gen), and the ones ViceHook showed the menu (script thread):
+// a pad tap whose press ViceHook showed is never added, however late the menu's clock read it.
+std::atomic<uint32_t> g_padGen[256];
+std::atomic<bool> g_padDown[256];       // the pad thread has the button down (Debounce::down)
+std::atomic<uint32_t> g_padUpAt[256];   // when its last release began (fineNowMs)
+taps::GenSet g_padSawGen[256];
+uint32_t g_padShownAt[256] = {};        // GetTickCount of the last padShown, per button
+// A clock in whole milliseconds for the debounce (GetTickCount moves in steps of 10 to 16 ms).
+uint32_t fineNowMs() {
+    static LARGE_INTEGER s_f{};
+    if (!s_f.QuadPart) QueryPerformanceFrequency(&s_f);
+    LARGE_INTEGER c{};
+    QueryPerformanceCounter(&c);
+    return s_f.QuadPart ? uint32_t(uint64_t(c.QuadPart) * 1000ull / uint64_t(s_f.QuadPart)) : uint32_t(GetTickCount());
+}
+// #386: ViceHook showed the menu a new press of pad button vk (its down edge, script thread): that press of the pad
+// thread's is marked seen, so its tap is never added too (taps::shownPress says which press it is).
+void padShown(int vk) {
+    if (vk <= 0 || vk >= 256) return;
+    const uint32_t gen = g_padGen[vk].load(std::memory_order_relaxed), now = uint32_t(GetTickCount());
+    const bool down = g_padDown[vk].load(std::memory_order_relaxed), shown = g_padSawGen[vk].has(gen);
+    if (!down && shown && now - g_padShownAt[vk] < 100) return;  // the handler and the poll both gave this press
+    g_padShownAt[vk] = now;
+    g_padSawGen[vk].mark(taps::shownPress(gen, down, fineNowMs() - g_padUpAt[vk].load(std::memory_order_relaxed), shown));
+}
+// settings.ini tap_rescue=0 (#386): no taps added at all, as before 0.14.2 (and no pad thread). Read once.
+bool tapRescueOn() {
+    static int s_on = -1;
+    if (s_on < 0) {
+        util::Ini ini;
+        ini.load(util::dataDir() + L"settings.ini");
+        s_on = ini.geti("tap_rescue", 1) != 0 ? 1 : 0;
+        if (!s_on) util::log("input: tap_rescue=0: the menu gets only the presses ViceHook shows it (no quick taps added)");
+    }
+    return s_on == 1;
+}
+// A key message or raw key, on the window's thread: the taps of the menu's keys are queued.
+void noteWindowKey(int vk, bool down, uint32_t t) {
+    if (vk <= 0 || vk >= 256) return;
+    if (down && vk == g_consoleKey.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lk(g_tapMx);
+        if (!g_msgEdges.isDown(vk)) g_consoleMaybe = !g_consoleMaybe.load(), g_consoleAt = t;
+    }
+    std::lock_guard<std::mutex> lk(g_tapMx);
+    if (down) { g_msgEdges.down(vk, t); return; }
+    taps::Tap tap;
+    if (g_msgEdges.up(vk, t, &tap) && g_rescueKey[vk].load(std::memory_order_relaxed) && g_tapQueue.size() < 256)
+        g_tapQueue.push_back(tap);
+}
+// Our multiplayer mod puts the property "nocat.typing" on the game's window while its chat or console is typed in.
+bool g_chatKey[256];               // pressed in the chat: not the menu's until it's let go
+std::atomic<uint32_t> g_chatAt{0};  // when the chat was last seen open (GetTickCount, 0 never)
+bool chatOpen() {
+    const HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return false;
+    if (!GetPropW(fg, L"nocat.typing")) {
+        const HWND top = GetAncestor(fg, GA_ROOTOWNER);
+        if (!top || top == fg || !GetPropW(top, L"nocat.typing")) return false;
+    }
+    g_chatAt = std::max<uint32_t>(1, uint32_t(GetTickCount()));
+    return true;
+}
+void forgetWindowKeys() {  // the window lost the keyboard: its releases won't come
+    std::lock_guard<std::mutex> lk(g_tapMx);
+    g_msgEdges.clear();
+}
+
+#if defined(_WIN32) && defined(NOCAT_SEH)
+// Xbox pads (and Steam Input / DS4Windows, anything XInput shows), every 4 ms: the taps of the menu's buttons. Its own
+// reference to Kerosene, as the other threads (FreeLibraryAndExitThread); ends on unload. Not ViceHook's getPadState,
+// which is for the script thread only; the layer's SDL pads and the PlayStation pads Kerosene reads over HID still
+// come once a frame.
+std::atomic<bool> g_padTapStop{false}, g_padTapRunning{false};
+DWORD WINAPI padTapMain(void* self) {
+    using GetState = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+    HMODULE x = GetModuleHandleW(L"xinput1_4.dll");
+    if (!x) x = LoadLibraryW(L"xinput1_4.dll");
+    // XInputGetStateEx (ordinal 100, the same state and the Guide button; Windows 8 and newer, and Wine): ViceHook's hook
+    // on XInputGetState takes the d-pad, A and B out for every caller but ViceHook while the menu is open, and those are
+    // the menu's buttons. Without it XInputGetState, which shows none of them while the menu is open: no pad taps then.
+    GetState get = x ? reinterpret_cast<GetState>(reinterpret_cast<void*>(GetProcAddress(x, MAKEINTRESOURCEA(100)))) : nullptr;
+    if (!get && x) get = reinterpret_cast<GetState>(reinterpret_cast<void*>(GetProcAddress(x, "XInputGetState")));
+    static const struct { WORD bit; int vk; } kMap[] = {
+        {0x0001, VK_GAMEPAD_DPAD_UP}, {0x0002, VK_GAMEPAD_DPAD_DOWN}, {0x0004, VK_GAMEPAD_DPAD_LEFT},
+        {0x0008, VK_GAMEPAD_DPAD_RIGHT}, {0x0200, VK_GAMEPAD_RIGHT_SHOULDER}, {0x1000, VK_GAMEPAD_A}, {0x2000, VK_GAMEPAD_B}};
+    // #386: the buttons debounced (tap_rescue.h): the contacts' chatter and a rocking d-pad made taps of their own,
+    // each one a second press in the menu. kUpMs on a clock of whole milliseconds (GetTickCount's steps are 10-16 ms).
+    taps::Debounce deb;
+    bool connected[4] = {};
+    DWORD lookedAt = 0;
+    while (get && !g_padTapStop.load()) {
+        const DWORD now = GetTickCount();
+        const bool look = now - lookedAt >= 1000;  // a slot with no pad is slow to ask: once a second
+        if (look) lookedAt = now;
+        WORD buttons = 0;
+        bool any = false;
+        for (DWORD i = 0; i < 4; ++i) {
+            if (!connected[i] && !look) continue;
+            XINPUT_STATE s{};
+            connected[i] = get(i, &s) == ERROR_SUCCESS;
+            if (connected[i]) buttons |= s.Gamepad.wButtons, any = true;
+        }
+        const uint32_t t = GetTickCount(), fine = fineNowMs();
+        for (const auto& m : kMap) {
+            taps::Tap tap;
+            const bool done = deb.sample(m.vk, (buttons & m.bit) != 0, t, fine, &tap);
+            g_padUpAt[m.vk].store(deb.lastUp(m.vk), std::memory_order_relaxed);
+            g_padDown[m.vk].store(deb.down(m.vk), std::memory_order_relaxed);
+            g_padGen[m.vk].store(deb.gen(m.vk), std::memory_order_relaxed);
+            if (done && g_rescueKey[m.vk].load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> lk(g_tapMx);
+                if (g_tapQueue.size() < 256) g_tapQueue.push_back(tap);
+            }
+        }
+        Sleep(any ? 4 : 250);
+    }
+    g_padTapRunning = false;
+    FreeLibraryAndExitThread(static_cast<HMODULE>(self), 0);
+    return 0;
+}
+void padTapUnload() { g_padTapStop = true; }
+void padTapStart() {
+    static bool s_tried = false;
+    if (s_tried || g_padTapRunning.load()) return;
+    s_tried = true;
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&padTapMain), &self)) return;
+    util::onPluginUnload(&padTapUnload);
+    g_padTapRunning = true;
+    if (HANDLE h = CreateThread(nullptr, 64 * 1024, padTapMain, self, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)) {
+        CloseHandle(h);
+    } else {
+        g_padTapRunning = false;
+        FreeLibrary(self);
+    }
+}
+void padTapStop() { g_padTapStop = true; }
+#else
+void padTapStart() {}
+void padTapStop() {}
+#endif
 
 enum Btn { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_SELECT, B_BACK, B_TOGGLE, B_COUNT };
 struct BtnState { bool down = false, pressed = false, fired = false; double downAt = 0, nextAt = 0; };
@@ -1944,7 +2125,7 @@ int g_swallowUp = 0;        // the captured key: its release is not a press for 
 WORD g_padNow = 0, g_padPrev = 0, g_padSwallow = 0;
 WORD g_capFirst = 0;        // capturing: the first pad button held (a combo is it and the next one pressed)
 bool g_capLone = false;     // capturing: a single button was pressed and let go (the row says to hold it)
-constexpr WORD kMenuPadAuto = 0x0200 | 0x0001;  // RB + d-pad up: the phone comes up
+constexpr WORD kMenuPadAuto = 0x0200 | 0x0001;  // RB + d-pad up
 constexpr WORD kPadNav = 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x1000 | 0x2000;  // what the open menu moves with
 }  // namespace
 
@@ -2284,6 +2465,7 @@ void cancelPick() { g_pick = nullptr; }
 
 // ---- pad combos (0.11.0) ----
 namespace {
+constexpr WORD kPadHold = WORD(0x0020 | 0x0040 | 0x0080 | 0x0100 | 0x0200 | kPadLT | kPadRT);  // the ones you hold: shoulders, triggers, sticks, View
 struct PadButton { WORD bit; const char* ini; const char* xbox; const char* ps; const char* nin; };
 // In the order a combo is named: the button you hold first (shoulders, triggers), then the one you press. Nintendo
 // labels by position, as the menu's own (the bottom button is B there, as A is on Xbox).
@@ -2328,6 +2510,34 @@ std::string padButtonName(int bit) {  // 0.12.0: one button, in the labels of th
         if (b.bit == bit) return fam == 1 ? b.ps : fam == 2 ? b.nin : b.xbox;
     return std::string();
 }
+std::string padWords(std::string s) {
+    static const struct { const char* word; int bit; } kWords[] = {{"LB / L1", 0x0100}, {"RB / R1", 0x0200}, {"LB", 0x0100}, {"RB", 0x0200}, {"LT", kPadLT}, {"RT", kPadRT}, {"L3", 0x0040}, {"R3", 0x0080}, {"L1", 0x0100}, {"R1", 0x0200}, {"L2", kPadLT}, {"R2", kPadRT}};
+    const auto letter = [](char c) { return isalnum(static_cast<unsigned char>(c)) != 0; };
+    const int fam = util::padFamily();
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        if (s[i] == '{') {
+            const size_t end = s.find('}', i);
+            const PadButton* b = nullptr;
+            if (end != std::string::npos)
+                for (const PadButton& x : kPadButtons) if (s.compare(i + 1, end - i - 1, x.ini) == 0) b = &x;
+            if (b) { out += fam == 1 ? b->ps : fam == 2 ? b->nin : b->xbox; i = end + 1; continue; }
+        }
+        bool found = false;
+        if (!i || !letter(s[i - 1]))
+            for (const auto& w : kWords) {
+                const size_t n = strlen(w.word);
+                if (s.compare(i, n, w.word) != 0 || (i + n < s.size() && letter(s[i + n]))) continue;
+                const bool stick = w.bit == 0x0040 || w.bit == 0x0080;  // L3 and R3 are what everybody calls them
+                out += stick && fam != 2 ? std::string(w.word) : padButtonName(w.bit);
+                i += n;
+                found = true;
+                break;
+            }
+        if (!found) out += s[i++];
+    }
+    return out;
+}
 int padComboFromName(const std::string& s) {
     int c = 0;
     size_t at = 0;
@@ -2345,6 +2555,10 @@ int padComboFromName(const std::string& s) {
     return validCombo(c) ? c : 0;
 }
 bool reservedPad(int combo, std::string* who) {
+    if (nocat::nearcar::padTaken(combo)) {
+        if (who) *who = "the car prompts' buttons";
+        return true;
+    }
     if (combo == (0x0200 | 0x0008)) {  // RB + d-pad right
         if (who) *who = "ViceMenu's menu";
         return true;
@@ -2393,6 +2607,13 @@ static void noteTyped(int vk, BOOL alt) {
 }
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) {
     if (key >= 256) return;
+    if (isPadKey(int(key)) && !pads::enabled()) return;  // settings.ini pad_input=0: the pad buttons ViceHook passes here too
+    if (!isUp) {
+        const uint32_t t = uint32_t(GetTickCount());
+        g_rescue.seen(int(key), t);  // 0.14.2 (#335): ViceHook gave this press
+        if (isPadKey(int(key)) && !wasDown) padShown(int(key));  // #386
+        if (t - g_consoleAt.load() > 300) g_consoleMaybe = false;  // a press reached plugins: ViceHook's console is closed
+    }
     if (g_capturing && !isUp) {
         if (isPadKey(int(key)) || isModifier(int(key))) {  // pad buttons: held, for a combo (when only this handler sees
             g_down[key] = true;                          // the pad), never a press; Ctrl / Alt / Shift: held for Alt+E
@@ -2419,6 +2640,11 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) 
         g_down[key] = false;
         return;
     }
+    if (!isPadKey(int(key))) {
+        if (isUp) g_chatKey[key] = false;
+        else if (chatOpen()) { g_chatKey[key] = true; return; }  // typed in the chat
+        else if (wasDown && g_chatKey[key]) return;              // ... and still held after it closed
+    }
     g_down[key] = !isUp;
     if (isUp) g_keyStale[key] = false;  // let go: the menu's again
     if (!isUp) {
@@ -2430,6 +2656,7 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) 
         ++g_presses[key];
         g_pressMods[key] = modsFrom(alt);
         g_usingPad = isPadKey(int(key));
+        if (!g_usingPad) g_keySeen = true;
         if (g_typedWanted.load(std::memory_order_relaxed) && !isPadKey(int(key))) noteTyped(int(key), alt);
     }
 }
@@ -2468,10 +2695,17 @@ static void captureTick(double now) {
 }
 
 bool keyDown(int vk) { return vk > 0 && vk < 256 && g_down[vk]; }
+bool keyMessageDown(int vk) {
+    if (vk <= 0 || vk >= 256) return false;
+    std::lock_guard<std::mutex> lk(g_tapMx);
+    return g_msgEdges.isDown(vk);
+}
+bool chatTyping() { return chatOpen(); }
 bool padReading(util::Pad* out) { *out = g_padRaw; return g_padRawAny; }
 int padBitsNow() { return g_padNow; }
 int padBitsPrev() { return g_padPrev; }
 bool usingPad() { return g_usingPad; }
+bool padHints() { return g_usingPad; }
 void collectTyped(bool on) {
     if (!on) {
         std::lock_guard<std::mutex> lock(g_typedMx);
@@ -2570,6 +2804,11 @@ bool g_guardOn = false;
 struct LayerBit { int frames = 0; double since = 0, padAt = -1e9, replayUntil = 0; bool passed = false; };
 LayerBit g_layerOnly[16];
 WORD g_layerPrev = 0;
+// #533: the menu's own buttons (kPadNav) that went down for the open menu: the menu's until they're let go, also once it has
+// closed. Without this, B in a combo (RB + B) and pressed to close the menu was a combo's button that didn't become the
+// combo, and the game got it as a tap right after. Only presses that begin while it's open: a button held for the game
+// since before is the game's again when the menu closes.
+WORD g_menuTook = 0, g_heldPrev = 0;
 constexpr int kLayerFrames = 3;
 constexpr double kLayerSecs = 0.05, kLayerQuiet = 0.1;
 void layerOnly(WORD all, WORD down, double now) {
@@ -2614,6 +2853,7 @@ void padGuard(bool reading, double now) {
     }
     n += keybinds::padCombos(combos + n, 64);  // Key Bindings' pad combos too
     n += input::padCombos(combos + n, 64);     // and addons' hotkeys' (0.13.5)
+    if (const int c = nocat::nearcar::padCombo()) combos[n++] = c;  // the car prompt on screen
     {
         int k = 0;
         for (int i = 0; i < n; ++i)
@@ -2634,9 +2874,10 @@ void padGuard(bool reading, double now) {
                 while (y < 15 && !(other & (1u << y))) ++y;
                 const bool otherNew = (fresh & other) != 0;
                 const bool otherWaiting = (down & other) && g_guard[y].state == kGPending && now - g_guard[y].since <= win;
-                if (otherNew || otherWaiting || g_guard[y].state == kGChord) {
-                    if (otherNew || otherWaiting) g_comboFresh |= WORD(combos[i]);
-                    g_guard[y].state = kGChord;
+                const bool otherHeld = (down & other & kPadHold) != 0;
+                if (otherNew || otherWaiting || otherHeld || g_guard[y].state == kGChord) {
+                    if (otherNew || otherWaiting || otherHeld) g_comboFresh |= WORD(combos[i]);
+                    if (otherNew || g_guard[y].state != kGPassed) g_guard[y].state = kGChord;  // the game has it already: it keeps it till you let go
                     chord = true;
                 }
             }
@@ -2668,9 +2909,21 @@ void padGuard(bool reading, double now) {
     if (win <= 0 || !reading || !all) {  // no guard: the game reads the buttons as it always did
         if (g_guardOn) pads::guardPad(0, 0, 0), g_guardOn = false;
         layerOnlyReset();
+        g_heldPrev = down;
         return;
     }
     layerOnly(all, down, now);
+    const WORD heldNow = WORD(down | g_layerPrev);
+    if (isOpen()) g_menuTook |= WORD(heldNow & ~g_heldPrev & kPadNav);
+    const WORD chords = isOpen() ? WORD(0) : WORD(nocat::modes::padChords()), ready = (down & 0x0100) ? WORD(chords & ~down) : WORD(0);
+    if (down & 0x0100) g_menuTook |= WORD(heldNow & ~g_heldPrev & chords);
+    g_heldPrev = heldNow;
+    for (int x = 0; x < 16; ++x) {
+        const WORD bit = WORD(1u << x);
+        if (!(g_menuTook & bit)) continue;
+        g_guard[x].replayUntil = 0, g_layerOnly[x].replayUntil = 0;  // let go: no tap for the game
+        if (!(heldNow & bit)) g_menuTook &= WORD(~bit);
+    }
     WORD pass = 0;
     double passFor = 0;
     for (int x = 0; x < 16; ++x) {
@@ -2681,7 +2934,8 @@ void padGuard(bool reading, double now) {
         else if (lb.replayUntil > now) pass |= WORD(1u << x), passFor = std::max(passFor, lb.replayUntil - now);
     }
     if (isOpen()) pass &= WORD(~kPadNav);  // the open menu's own buttons stay the menu's
-    const WORD hide = WORD(all & ~(kPadLT | kPadRT));  // the triggers are analog to the game: never kept
+    pass &= WORD(~g_menuTook);             // and the one that closed it, until it's let go
+    const WORD hide = WORD((all | ready | (g_menuTook & (chords | WORD(~kPadNav)))) & ~(kPadLT | kPadRT));  // the triggers are analog to the game: never kept
     g_guardOn = pads::guardPad(hide, pass, uint32_t(passFor * 1000.0 + 0.5)) || g_guardOn;
 }
 }  // namespace
@@ -2698,16 +2952,32 @@ static void pollPad() {
     const bool any = util::padState(&pad) && front;
     g_padRaw = any ? pad : util::Pad{};  // 0.13.5: for addons (pad_state)
     g_padRawAny = any;
+    static bool s_first = true;
+    if (any && s_first) { s_first = false; if (!g_keySeen) g_usingPad = true; }
+    if (front) {  // the names and symbols go with what is used, from the first press or push of a stick, with the menu closed too
+        static nocat::allpads::Hands s_hands;
+        const int sticks[4] = {pad.lx, pad.ly, pad.rx, pad.ry};
+        const bool mouse = gameInFront() && ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000);
+        const int now = s_hands.step(any, uint16_t(pad.buttons | (pad.leftTrigger > 60 ? 0x0400 : 0) | (pad.rightTrigger > 60 ? 0x0800 : 0)), sticks, mouse, GetTickCount64());
+        if (now) g_usingPad = now > 0;
+    }
     g_padPrev = g_padNow;
     g_padNow = front ? padBits(pad, any) : 0;
     g_padSwallow &= g_padNow;  // a swallowed button counts again once it's been let go
     padGuard(front && any, util::now());
+    // #386: each new press ViceHook shows (swallowed or not) marks the pad thread's press of it as seen.
+    static WORD s_rawLast = 0;
+    const WORD raw = any ? pad.buttons : 0;
+    for (const auto& m : kMap)
+        if ((raw & m.bit) && !(s_rawLast & m.bit)) padShown(m.vk);
+    s_rawLast = raw;
     const WORD now = (any && !g_capturing) ? WORD(pad.buttons & ~g_padSwallow) : 0;
     for (const auto& m : kMap) {
         const bool was = (s_last & m.bit) != 0, is = (now & m.bit) != 0;
         if (is && !was) {
             g_down[m.vk] = true;
             const DWORD t = GetTickCount();
+            g_rescue.seen(m.vk, uint32_t(t));  // 0.14.2 (#335): a press the menu got (a tap the poll saw is no tap to add)
             if (t - g_handlerPressAt[m.vk] >= 300) {  // not already counted by the handler: one press, one step
                 ++g_presses[m.vk];
                 g_usingPad = true;
@@ -2741,16 +3011,36 @@ static HWND overlayWindow(double now) {
     return s_found = f.hwnd;
 }
 
-// Full-screen check (0.9.2). ViceHook draws the menu in its own see-through window ("ViceHookOverlay") laid over the
-// game window. Before the ViceHook build shipped with 0.10.0 it picked that window once at start and showed the menu
-// only while it was in front, so under larp's full screen (a borderless window) the menu could stay hidden; the new
-// build covers whichever game window is in front and logs it ("overlay: ..." lines). If the menu is open, the game is
-// in front, and the overlay still isn't showing, say why in the log (once per open): which window was in front,
-// whether it fills the screen, and which window the overlay covers.
+// ViceHook hides its window while drawing into the game's frames. It reads this option once, beside its DLL.
+// presentSeen reports a Present in the last two seconds. Only ViceHook knows if drawing into it succeeded.
+static bool overlayMayBeInFrame() {
+#ifdef _WIN32
+    using Seen = BOOL (*)();
+    static const Seen seen = []() -> Seen {
+        HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
+        if (!hook) return nullptr;
+        std::wstring path(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(hook, path.data(), DWORD(path.size()));
+        if (!length || length >= path.size()) return nullptr;
+        path.resize(length);
+        const size_t slash = path.find_last_of(L"\\/");
+        if (slash == std::wstring::npos) return nullptr;
+        path.resize(slash + 1);
+        path += L"ViceHook.ini";
+        if (!GetPrivateProfileIntW(L"overlay", L"in_frame", 0, path.c_str())) return nullptr;
+        return reinterpret_cast<Seen>(reinterpret_cast<void*>(GetProcAddress(hook, "presentSeen")));
+    }();
+    return seen && seen();
+#else
+    return false;
+#endif
+}
+
+// Report a missing or hidden overlay window once per open after two seconds in the foreground.
 static void overlayWatch(double now, bool open) {
     static double s_hiddenSince = 0;
-    static bool s_logged = false;
-    if (!open) { s_hiddenSince = 0; s_logged = false; return; }
+    static bool s_logged = false, s_frameNote = false;
+    if (!open) { s_hiddenSince = 0; s_logged = s_frameNote = false; return; }
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (fg) GetWindowThreadProcessId(fg, &pid);
@@ -2761,6 +3051,14 @@ static void overlayWatch(double now, bool open) {
     if (f.hwnd && IsWindowVisible(f.hwnd)) { s_hiddenSince = 0; return; }
     if (!s_hiddenSince) s_hiddenSince = now;
     if (s_logged || now - s_hiddenSince < 2.0) return;
+    if (f.hwnd && overlayMayBeInFrame()) {
+        if (!s_frameNote)
+            util::log("menu open: in_frame enabled and recent frames seen. A hidden overlay window is expected "
+                      "during in-frame drawing. If the menu is missing, check ViceHook's frame: lines for fallback.");
+        s_frameNote = true;
+        s_hiddenSince = now;  // Recheck if frames stop while the menu stays open.
+        return;
+    }
     s_logged = true;
     RECT wr{}, mr{};
     GetWindowRect(fg, &wr);
@@ -2778,9 +3076,67 @@ static void overlayWatch(double now, bool open) {
               owner && owner != fg ? " (not the window in front: ViceHook picked another window)" : "");
 }
 
+// 0.14.2 (#335): the finished taps ViceHook never showed the menu become presses (tap_rescue.h). The keys watched: the
+// menu's moves while it's open, the key that opens it always; nothing while a text box, a hotkey capture or ViceHook's
+// console has the keys, or for a pad the game doesn't let reach the menu.
+static void rescueTaps() {
+    const bool open = isOpen();
+    const int menuKey = hotkey(Hotkey::Menu);
+    for (int k = 0; k < 256; ++k) g_rescueKey[k].store(false, std::memory_order_relaxed);
+    if (!tapRescueOn()) {  // settings.ini tap_rescue=0 (#386): no key is watched, so no tap is queued
+        g_rescue.prune(uint32_t(GetTickCount()));
+        return;
+    }
+    if (open)
+        for (int vk : kMenuNavKeys) g_rescueKey[vk].store(true, std::memory_order_relaxed);
+    if (open) g_rescueKey[VK_PRIOR] = true, g_rescueKey[VK_NEXT] = true;
+    if (menuKey > 0 && menuKey < 256 && !isPadKey(menuKey)) g_rescueKey[menuKey] = true;
+    if (pads::enabled()) padTapStart();  // settings.ini pad_input=0: no XInput thread either
+    static bool s_keyLooked = false;  // ViceHook's console key (ViceHook.ini [keys] console_key), once
+    if (!s_keyLooked) {
+        s_keyLooked = true;
+        using GetHookKey = int (*)(int);
+        if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll"))
+            if (auto get = reinterpret_cast<GetHookKey>(reinterpret_cast<void*>(GetProcAddress(vh, "getHookKey"))))
+                g_consoleKey = get(0);  // VH_KEY_CONSOLE; 0: no console key
+    }
+    std::vector<taps::Tap> fresh, got;
+    {
+        std::lock_guard<std::mutex> lk(g_tapMx);
+        fresh.swap(g_tapQueue);
+    }
+    // #386: a pad tap waits one frame before it's looked at, so the menu's poll (pollPad, which ran just before this)
+    // has read the pad once more after the press ended: a press ViceHook showed it late is marked seen by then.
+    static std::vector<taps::Tap> s_padHeld;
+    got.swap(s_padHeld);
+    for (const taps::Tap& tap : fresh) (tap.gen ? s_padHeld : got).push_back(tap);
+    const uint32_t t = uint32_t(GetTickCount());
+    g_rescue.frame(t);
+    const bool blocked = g_capturing || textInputActive() || g_consoleMaybe.load();
+    const bool padOk = padReachesMenu(), chat = chatOpen();
+    const uint32_t chatAt = g_chatAt.load();
+    for (const taps::Tap& tap : got) {
+        const bool missed = g_rescue.missed(tap);  // always asked: a press it matches is used up
+        // #386: a pad tap is one of the pad thread's own presses (Debounce's gen), added only when ViceHook never showed
+        // the menu that press. The clocks aren't asked: GetTickCount's steps and a menu frame that runs late made a read
+        // after the release look like one inside it (a press lost), or one inside like one after it (a press twice).
+        if (tap.gen ? g_padSawGen[tap.key].has(tap.gen) : !missed) continue;
+        if (!isPadKey(tap.key) && (chat || (chatAt && int32_t(uint32_t(tap.down) - chatAt) <= 0 && t - chatAt < 5000))) continue;  // tapped in the chat
+        if (blocked || !g_rescueKey[tap.key].load() || (isPadKey(tap.key) && !padOk)) continue;
+        ++g_presses[tap.key];
+        g_pressMods[tap.key] = modsFrom(FALSE);
+        if (isPadKey(tap.key)) g_usingPad = true;
+        if (++g_rescued <= 5)
+            util::log("input: a %ld ms tap of key 0x%02X fell between two of ViceHook's key reads; the menu got it%s",
+                      long(tap.up - tap.down), unsigned(tap.key), g_rescued == 5 ? " (not logged again)" : "");
+    }
+    g_rescue.prune(t);
+}
+
 static void updateInput(double now) {
     overlayWatch(now, isOpen());
     pollPad();
+    rescueTaps();
     for (int k = 0; k < 256; ++k) {
         g_pressedNow[k] = g_presses[k] > 0;
         g_presses[k] = 0;
@@ -2807,8 +3163,26 @@ static void updateInput(double now) {
     // it is the combo, not a step (RB + Left closes the menu without moving a value first).
     const int menuPad = padCombo(Hotkey::Menu);
     const WORD livePad = WORD(g_padNow & ~g_padSwallow);
+    // 0.14.5: the d-pad keeps to the axis pressed first (dpad_axis.h): a thumb rolling onto Right while it holds Down
+    // no longer pages the list to the bottom (or moves a slider); Left / Right on their own page as before.
+    static dpad::AxisLock s_axis;
+    const bool padHeld[4] = {g_down[VK_GAMEPAD_DPAD_UP] && live(VK_GAMEPAD_DPAD_UP),
+                             g_down[VK_GAMEPAD_DPAD_DOWN] && live(VK_GAMEPAD_DPAD_DOWN),
+                             g_down[VK_GAMEPAD_DPAD_LEFT] && live(VK_GAMEPAD_DPAD_LEFT),
+                             g_down[VK_GAMEPAD_DPAD_RIGHT] && live(VK_GAMEPAD_DPAD_RIGHT)};
+    s_axis.frame(padHeld);
+    auto padDir = [](int vk) {
+        switch (vk) {
+        case VK_GAMEPAD_DPAD_UP: return int(dpad::Up);
+        case VK_GAMEPAD_DPAD_DOWN: return int(dpad::Down);
+        case VK_GAMEPAD_DPAD_LEFT: return int(dpad::Left);
+        case VK_GAMEPAD_DPAD_RIGHT: return int(dpad::Right);
+        }
+        return -1;
+    };
     auto navPad = [&](int vk, WORD bit) -> std::pair<bool, bool> {
         if ((menuPad & bit) && (livePad & (menuPad & ~bit))) return {false, false};
+        if (!s_axis.allowed(padDir(vk))) return {false, false};
         return {g_down[vk] && live(vk), g_pressedNow[vk] && live(vk)};
     };
     auto raw = [&](int b) -> std::pair<bool, bool> {  // {held, pressed this frame}
@@ -2898,8 +3272,40 @@ struct TextEntry {
 } g_text;
 // Keys held when a text box closed: kept from the game (and the key messages from the game window) until let go, so the
 // Enter or Esc that closed it, or a held Backspace, doesn't reach it (Esc is the game's pause menu).
+// 0.14.1 (issue #332 by XIYBHK): while any of them read as held, the whole keyboard and the pad's d-pad, A and B were kept
+// from the game, with no way out: one key whose release was never seen (Vodka, typing through an IME) left the game
+// without keyboard and pad until a restart. Now only keyboard keys are kept (pad buttons have g_btnSwallow; mouse buttons
+// and the IME's VK_PROCESSKEY / VK_PACKET never move the menu), a key the stuck-key rules gave up on (g_keyStale) no
+// longer counts, and after kTypedLingerMost whatever still reads as held is handed to those rules (the menu leaves it
+// alone until it's let go, and names it after kStaleSay), so the game gets its input back.
+constexpr double kTypedLingerMost = 2.0;
 bool g_typedHeld[256];
 bool g_typedLinger = false;
+double g_typedSince = 0;  // when the text box closed
+bool typedKeeps(int vk) {
+    return vk > VK_XBUTTON2 && vk < 256 && !isPadKey(vk) && vk != VK_PROCESSKEY && vk != VK_PACKET && !g_keyStale[vk];
+}
+// Every frame while lingering, the text box closed: false once nothing kept is held (or kTypedLingerMost is up).
+bool typedLingerTick(double now) {
+    bool any = false;
+    for (int k = 0; k < 256; ++k) {
+        if (g_typedHeld[k] && (!g_down[k] || g_keyStale[k])) g_typedHeld[k] = false;
+        any = any || g_typedHeld[k];
+    }
+    if (!any || now - g_typedSince < kTypedLingerMost) return any;
+    std::string held;
+    for (int k = 0; k < 256; ++k) {
+        if (!g_typedHeld[k]) continue;
+        g_typedHeld[k] = false;
+        markStale(k, now, false);
+        std::string name = keyName(k);
+        if (name.empty()) name = stuckKeyName(k);
+        held += util::fmt("%s%s (0x%02X)", held.empty() ? "" : ", ", name.c_str(), k);
+    }
+    util::log("text input: %s still read as held %.0f s after the text box closed: the game gets the keyboard and pad "
+              "back, the menu leaves the key alone until it's let go (#332)", held.c_str(), kTypedLingerMost);
+    return false;
+}
 
 using KeyTextFn = int (*)(DWORD, char*, int);
 KeyTextFn keyTextFn() {  // ViceHook's keyToText (newer than 0.9.1; Kerosene's ViceHook has it), else null
@@ -3052,9 +3458,10 @@ void endTyping() {
     g_text.active = false;
     g_text.live = false;
     g_text.repVk = 0;
-    for (int k = 0; k < 256; ++k) g_typedHeld[k] = g_down[k];
+    for (int k = 0; k < 256; ++k) g_typedHeld[k] = g_down[k] && typedKeeps(k);
     for (int b = 0; b < B_COUNT; ++b) g_btnSwallow[b] = g_btn[b].down;
     g_typedLinger = true;
+    g_typedSince = util::now();
 }
 
 // The keys that repeat while held: not Enter or Esc, the modifiers, pad buttons, or the Ctrl shortcuts but Backspace /
@@ -3194,7 +3601,7 @@ struct GuardFwd {
     volatile uint64_t fn;     // guardProc, or 0
     uint64_t orig;            // the procedure it was put in front of
     uint64_t callWindowProc;  // user32!CallWindowProcW
-    uint64_t pad;
+    uint64_t top;             // the message being handed on now (window_chain.h)
     uint8_t code[64];
 };
 std::vector<std::pair<HWND, GuardFwd*>> g_guards;
@@ -3209,6 +3616,30 @@ LRESULT CALLBACK guardProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     GuardFwd* f = static_cast<GuardFwd*>(GetPropW(h, kGuardProp));
     const int mode = g_guardMode.load(std::memory_order_relaxed);
     const int vk = int(wp & 0xFF);
+    switch (m) {  // 0.14.2 (#335): every key's press and release noted first, in every mode (noteWindowKey)
+    case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP:
+        g_legacyKeys = true;
+        noteWindowKey(vk, m == WM_KEYDOWN || m == WM_SYSKEYDOWN, uint32_t(GetMessageTime()));
+        break;
+    case WM_KILLFOCUS:
+        forgetWindowKeys();
+        break;
+    case WM_INPUT:
+        if (!g_legacyKeys.load(std::memory_order_relaxed)) {  // a window with raw input only (no WM_KEYDOWN)
+            RAWINPUTHEADER hd;
+            UINT hs = sizeof hd;
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_HEADER, &hd, &hs, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+                hd.dwType == RIM_TYPEKEYBOARD) {
+                RAWINPUT ri;
+                UINT size = sizeof ri;
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != UINT(-1))
+                    noteWindowKey(ri.data.keyboard.VKey & 0xFF, (ri.data.keyboard.Flags & RI_KEY_BREAK) == 0,
+                                  uint32_t(GetMessageTime()));
+            }
+        }
+        break;
+    default: break;
+    }
     switch (m) {
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (m == WM_SYSKEYDOWN && wp == VK_F4) break;  // Alt+F4 still closes the game
@@ -3240,7 +3671,7 @@ LRESULT CALLBACK guardProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         break;
     default: break;
     }
-    return f ? CallWindowProcW(reinterpret_cast<WNDPROC>(f->orig), h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
+    return f ? winchain::pass(f->orig, f->top, h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
 }
 void guardPut64(uint8_t*& p, uint64_t v) { memcpy(p, &v, 8); p += 8; }
 void guardPut(uint8_t*& p, std::initializer_list<uint8_t> b) { for (uint8_t x : b) *p++ = x; }
@@ -3283,23 +3714,45 @@ HWND keyWindow() {
     }
     return fg;
 }
+std::string moduleAt(uint64_t a) {
+    HMODULE mod = nullptr;
+    char path[MAX_PATH] = "";
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(a), &mod) || !GetModuleFileNameA(mod, path, MAX_PATH))
+        return "an unknown module";
+    const char* name = strrchr(path, '\\');
+    return name ? name + 1 : path;
+}
 void guardAttach(HWND w) {
     if (!w || guardOf(w)) return;
     GuardFwd* f = static_cast<GuardFwd*>(GetPropW(w, kGuardProp));  // a forwarder from an earlier load
     if (!f) {
         f = makeGuard();
         if (!f || !f->callWindowProc) return;
+        f->orig = static_cast<uint64_t>(GetWindowLongPtrW(w, GWLP_WNDPROC));  // there before a message comes in
+        if (!f->orig) return;
         const LONG_PTR was = SetWindowLongPtrW(w, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(f->code));
         if (!was) return;  // the code page stays unused: harmless
         f->orig = static_cast<uint64_t>(was);
         SetPropW(w, kGuardProp, f);
-        util::log("text input: key messages of window %p kept from the game and other mods while typing", (void*)w);
+        util::log("input: key messages of window %p seen by Kerosene (the menu's quick taps; kept from the game and other "
+                  "mods only while typing)", (void*)w);
     }
     g_guards.push_back({w, f});
     InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&f->fn), reinterpret_cast<LONG64>(&guardProc));
 }
 // Every frame: typing (keep the keys), or not (only the releases of kept keys, until they're all let go).
 void typingGuard(bool typing) {
+    if (const uint64_t with = winchain::g_circleWith.exchange(0))
+        util::log("input: %s put its window procedure in front of the menu's again, and the game window's messages went "
+                  "round between the two (#385): they go to the game's own from now on", moduleAt(with).c_str());
+    // 0.14.2 (#335): on the game's window from the start (not only once a text box was used), so its key messages give
+    // the menu the taps ViceHook's once-a-frame read missed; once a second while the game is in front.
+    static DWORD s_attachAt = 0;
+    if (!typing && GetTickCount() - s_attachAt >= 1000) {
+        s_attachAt = GetTickCount();
+        guardAttach(keyWindow());
+    }
     if (typing) {
         guardAttach(keyWindow());
         g_guardMode = 1;
@@ -3345,7 +3798,10 @@ bool textInputActive() { return g_text.active; }
 std::string testTextValue() { return g_text.value; }
 bool textInputLiveActive() { return g_text.active && g_text.live; }
 void textInputStop() { if (g_text.active) endTyping(); }
-void shutdownInput() { guardShutdown(); }
+void shutdownInput() {
+    guardShutdown();
+    padTapStop();
+}
 
 // ---------------------------------------------------------------------------------------------
 //  Drawing primitives
@@ -4276,9 +4732,11 @@ void drawToasts(double dt) {
     const Style& ns = S(PNotify);  // 0.13.5: notify_* (box, text, font, width in pixels, its bar's side: indicator_side)
     if (!ns.visible) return;
     TextScope tscope(ns);
-    const float size = ns.textSize, lineH = size * 1.42f, padY = ns.padY >= 0.f ? ns.padY : size * 0.55f, padX = ns.padX >= 0.f ? ns.padX : th::PadX;
+    const float size = ns.textSize, lineH = size * 1.42f, padY = ns.padY >= 0.f ? ns.padY : size * 0.55f;
+    const float padX = ns.padX >= 0.f ? ns.padX : defaultToastPadding(th::PadX, winAspect());
     const float mw = menuWidth();
-    const float w = ns.width >= 0.f ? PX(px1080(ns.width)) : std::max(0.20f, std::min(0.34f, mw * 1.2f));
+    const float w = ns.width >= 0.f ? PX(px1080(ns.width)) :
+        defaultToastWidth(mw, winAspect(), S(PMenu).width > 1.f);
     const float mx = menuX();
     float x = mx;
     const float bottom = 0.955f;
@@ -4429,9 +4887,28 @@ void pickDone(int menu, int index) {
             return;
         }
         menu = page, index = at;
+        int option = -1;  // the color or style that was kept, not the one the row is on
+        const std::string key = it.ref->key;
+        if (isRow(get(menu).items[size_t(index)], key, &option)) showOption(menu, index, option);
     }
     done(menu, index);
 }
+}  // namespace
+std::string testPickKept(const std::string& page, const std::string& key) {  // the simulator: what Key Bindings keeps for a favorite picked there
+    static const int id = create("Picked", "");
+    Menu& m = get(id);
+    m.items.clear();
+    m.action("Row", "", [] {});
+    RowRef r;
+    r.page = page, r.key = key, r.chainKnown = false;
+    m.items.back().ref = std::make_shared<RowRef>(r);
+    std::string out;
+    g_pick = [&out](int menu, int index) { out = rowKey(get(menu).items[size_t(index)]); };
+    pickDone(id, 0);
+    g_pick = nullptr;
+    return out;
+}
+namespace {
 // 0.13.0: one of the menu's own keys pressed (not a hotkey's): / Search All, = add or take off a favorite.
 bool menuKey(int vk1, int vk2) {
     return (g_pressedNow[vk1] && !hotkeyUsesKey(vk1)) || (g_pressedNow[vk2] && !hotkeyUsesKey(vk2));
@@ -4475,6 +4952,14 @@ void navigate() {
             else if (g_btn[B_DOWN].pressed) { f.sel = 0; g_snap = true; }
         }
         clampScroll(f, n);
+        auto heading = [&](int i) { const Item& h = items[size_t(i)]; return h.type == Type::Info && h.desc.empty() && h.label.rfind("---- ", 0) == 0; };
+        if (f.sel != selBefore && heading(f.sel)) {
+            const int step = g_btn[B_UP].fired ? -1 : 1;
+            int to = f.sel;
+            while (to >= 0 && to < n && heading(to)) to += step;
+            f.sel = to >= 0 && to < n ? to : selBefore;
+            clampScroll(f, n);
+        }
         if (f.sel != selBefore) playSfx(SfxNav);
         Item& it = items[size_t(f.sel)];
         // A row with a second action (Menu::right): one press of Right runs it, held Right doesn't repeat it, and Right
@@ -4615,11 +5100,9 @@ bool sameKey(const std::string& a, const std::string& b) {
 int linkByKey(const std::vector<Item>& items, const std::string& key) {
     for (size_t i = 0; i < items.size(); ++i)
         if (items[i].type == Type::Link && sameKey(items[i].key, key)) return int(i);
-    return -1;
-}
-int rowByKey(const std::vector<Item>& items, const std::string& key) {
-    for (size_t i = 0; i < items.size(); ++i)
-        if (sameKey(items[i].key, key)) return int(i);
+    for (const std::string& k : wardrobe::categoryTitles(key))
+        for (size_t i = 0; i < items.size(); ++i)
+            if (items[i].type == Type::Link && sameKey(items[i].key, k)) return int(i);
     return -1;
 }
 // Builds a dynamic page's rows now, once a frame (findRef of many rows on one page builds it once).
@@ -4696,11 +5179,39 @@ bool currentRef(RowRef* out) {
     if (m.copies || it.key.empty()) return false;  // a page's own rows of Favorites / Search All
     RowRef r;
     r.page = pageName(f.menu);
-    r.key = it.key;
+    r.key = rowKey(it);
     if (f.chain) r.chain = *f.chain;
     else r.chainKnown = false;
     *out = std::move(r);
     return true;
+}
+std::string rowKey(const Item& it) { return it.optKey && it.i ? it.optKey(*it.i) : it.key; }
+bool isRow(const Item& it, const std::string& key, int* option) {
+    *option = -1;
+    const bool row = sameKey(it.key, key);  // an option can have the row's own name (Hat 55): that option, then
+    if (!it.optKey) return row;
+    std::string name = it.key.substr(0, it.key.find(" ("));  // its options' names all start with the row's, its number aside
+    while (!name.empty() && (isdigit(static_cast<unsigned char>(name.back())) || name.back() == ' ')) name.pop_back();
+    if (key.size() < name.size() || !sameKey(key.substr(0, name.size()), name)) return row;
+    for (size_t i = 0; i < it.opts.size(); ++i)
+        if (sameKey(it.optKey(int(i)), key)) { *option = int(i); return true; }
+    return row;
+}
+int rowByKey(const std::vector<Item>& items, const std::string& key, int* option) {
+    int found = -1, o = -1;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (!isRow(items[i], key, &o)) continue;
+        if (o >= 0 || !items[i].optKey) return *option = o, int(i);
+        if (found < 0) found = int(i);
+    }
+    *option = -1;
+    return found;
+}
+void showOption(int menu, int index, int option) {
+    Item& it = get(menu).items[size_t(index)];
+    if (option < 0 || !it.i || *it.i == option) return;
+    *it.i = option;
+    if (it.showOpt) { auto show = it.showOpt; show(option); }  // a copy: it may rebuild the page
 }
 int findRef(const RowRef& r, int* index, bool* live, bool* setupOut) {
     if (index) *index = -1;
@@ -4727,7 +5238,8 @@ int findRef(const RowRef& r, int* index, bool* live, bool* setupOut) {
         if (page < 0) return -1;
         setup = true;  // opened by an action: what it set up isn't known
     }
-    const int i = rowByKey(get(page).items, r.key);
+    int option = -1;
+    const int i = rowByKey(get(page).items, r.key, &option);
     if (index) *index = i;
     if (live) *live = i >= 0 && !setup;
     if (setupOut) *setupOut = setup;
@@ -4738,33 +5250,44 @@ bool goToRef(const RowRef& r, bool run) {
     textInputStop();
     g_nav.clear();
     push(0);
+    // 0.14.5 (#364): where a favorite or a search result couldn't be reached, in ViceHook.log (a clothing favorite that
+    // did nothing until its category had been opened once said only "Couldn't find it in the menu").
+    auto lost = [&](const char* why, const std::string& what) {
+        util::log("menu: couldn't reach \"%s\" (page %s, %zu link(s) on the way): %s \"%s\" on page %s (%zu rows)",
+                  r.key.c_str(), r.page.c_str(), r.chain.size(), why, what.c_str(), get(g_nav.back().menu).title.c_str(),
+                  get(g_nav.back().menu).items.size());
+        return false;
+    };
     if (r.chainKnown) {
         for (const std::string& k : r.chain) {
             Frame& f = g_nav.back();
             std::vector<Item>& items = get(f.menu).items;
             const int li = linkByKey(items, k);
-            if (li < 0) return false;
+            if (li < 0) return lost("no link", k);
             f.sel = li;
             clampScroll(f, int(items.size()));
             Item& link = items[size_t(li)];
             const int target = link.target;
-            if (link.badge == Badge::NA || !gateExperimental(link)) return false;
+            if (link.badge == Badge::NA || !gateExperimental(link)) return lost("can't open (N/A or experimental) link", k);
             activate(link);  // what the link sets up, then its page
-            if (g_nav.back().menu != target) return false;
+            if (g_nav.back().menu != target) return lost("another page opened from link", k);
         }
     } else {
         const int page = pageByName(r.page);
-        if (page < 0) return false;
+        if (page < 0) return lost("no page named", r.page);
         if (page != 0) push(page);
     }
     Frame& f = g_nav.back();
     std::vector<Item>& items = get(f.menu).items;
-    const int i = rowByKey(items, r.key);
-    if (i < 0) return false;
+    int option = -1;
+    const int i = rowByKey(items, r.key, &option);
+    if (i < 0) return lost("no row", r.key);
     f.sel = i;
     clampScroll(f, int(items.size()));
     g_snap = true;
-    if (run) activate(items[size_t(i)]);
+    const int menu = f.menu;
+    showOption(menu, i, option);
+    if (run && i < int(get(menu).items.size())) activate(get(menu).items[size_t(i)]);
     return true;
 }
 bool runItem(Item& it) {
@@ -4792,7 +5315,7 @@ std::string valueText(const Item& it) {
         if (it.opts.empty()) return "-";
         const std::string& o = it.opts[size_t(*it.i) % it.opts.size()];
         // 0.12.1: key names (Spooner > Controls) as on the key; translated, "Down" was 倒地 (a downed bodyguard) in Chinese
-        return it.rawOpts && o != "None" ? o : i18n::tr(o);
+        return it.rawOpts && o != "None" ? o : padWords(i18n::tr(o));
     }
     default: return it.value ? it.value() : std::string();
     }
@@ -4997,7 +5520,8 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
         break;
     }
     case Type::Link: {
-        arrow(">", right, cy, arrowColour(sel, acc), 2);
+        // selected_arrow: the > of the selected link row (left out: arrow_text, else the accent)
+        arrow(">", right, cy, sel && th::SelectedArrow ? th::SelectedArrow : arrowColour(sel, acc), 2);
         end = right - PX(18);
         if (it.swatch) end = drawSwatch(it.swatch(), end, cy);
         std::string v = it.value ? it.value() : std::string();
@@ -5437,29 +5961,11 @@ void textWithCaret(const std::string& v, size_t caret, bool all, bool caretOn, f
 // accent line across its top and bottom, small tags in its top left corner (the first in the accent colour), and the
 // name big along its bottom over a dark fade, in Pricedown like the page titles, with a short accent stroke under it.
 // A new picture rises into place and fades in; while one decodes, a shimmer runs across the card.
-void drawCard(Menu& m, const Frame& f, float x, float w, float menuTop) {
-    const Item* it = f.sel >= 0 && f.sel < int(m.items.size()) ? &m.items[size_t(f.sel)] : nullptr;
-    auto fill = it && it->thing ? g_cardFill.find(it->thing->kind) : g_cardFill.end();
-    Card c;
-    if (fill == g_cardFill.end() || !fill->second(it->thing->id, &c)) { g_cardShown = CardShown{}; return; }
-    if (c.title.empty()) c.title = it->label;
-    const std::string key = it->thing->kind + "|" + it->thing->id;
-    if (c.loading && g_cardShown.key == key && g_cardShown.tex >= 0) c.tex = g_cardShown.tex;  // keep it while it reloads
-    if (key != g_cardShown.key) g_cardShown = CardShown{key, c.tex, util::now()};
-    else if (c.tex != g_cardShown.tex) g_cardShown.tex = c.tex, g_cardShown.since = util::now();
-    const float in = std::min(1.f, float(util::now() - g_cardShown.since) / 0.20f);
-    const float ease = 1.f - (1.f - in) * (1.f - in) * (1.f - in);  // ease-out cubic
-    const float menuAlpha = g_alpha;
-    g_alpha = menuAlpha * (0.25f + 0.75f * ease);
+// The card itself at (cx, top), cw by ch, `ease` how far its fade-in has come (0.14.2: shared with the ScooterBros
+// phone card, Daniel210191's #257). The caller sets g_alpha.
+void drawCardFace(const Card& c, float cx, float top, float cw, float ch, float ease) {
     const uint32_t acc = accent(), acc2 = accent2();
     const Style& frame = S(PMenu);  // the card wears the menu's frame: its glow, border and corners
-    const float frameBorder = frame.rawBorder ? frame.borderWidth : frame.borderWidth > 0.f ? std::max(1.f, std::round(px1080(frame.borderWidth))) : 0.f;
-    const float cw = w * 1.04f, gap = PX(14.f + frameBorder);
-    float cx = x + w + gap;
-    if (cx + cw > 0.995f) cx = x - gap - cw;
-    cx = SnapX(cx);
-    const float ch = cw / std::clamp(c.aspect, 0.5f, 4.f) * (g_winW / g_winH);
-    const float top = SnapY(menuTop + th::BannerH + PY(6.f * (1.f - ease)));
     const float padX = PX(14), padY = PY(12);
     // glow (the theme's), then the picture or what stands in for it
     drawShadow(frame, cx, top, cw, ch);
@@ -5471,7 +5977,14 @@ void drawCard(Menu& m, const Frame& f, float x, float w, float menuTop) {
         masked = true;
     }
     rect(cx - PX(1), top - PY(1), cw + PX(2), ch + PY(2), WithA(0x000000FF, uint32_t(0x60 * g_alpha)));  // a soft edge
-    if (c.tex >= 0) {
+    if (c.tex >= 0 && c.iconAspect > 0.f) {
+        // 0.14.2 (afkarxyz's #151): inventory art is transparent and square or wide: fitted above the name on the
+        // card's backdrop, never stretched to the card
+        vgrad(cx, top, cw, ch, th::TitleBar, th::Panel);
+        const float h = std::min(ch * .67f, cw * .92f * (g_winW / g_winH) / c.iconAspect);
+        const float iw = h * c.iconAspect * (g_winH / g_winW);
+        drawImage(c.tex, cx + (cw - iw) * .5f, top + ch * .38f - h * .5f, iw, h, g_alpha);
+    } else if (c.tex >= 0) {
         drawImage(c.tex, cx, top, cw, ch, g_alpha);
     } else {
         vgrad(cx, top, cw, ch, th::TitleBar, th::Panel);
@@ -5553,6 +6066,31 @@ void drawCard(Menu& m, const Frame& f, float x, float w, float menuTop) {
     }
     if (masked) g_sh.maskOff();
     drawFrameBorder(frame, cx, top, cw, top + ch, ch);
+}
+
+void drawCard(Menu& m, const Frame& f, float x, float w, float menuTop) {
+    const Item* it = f.sel >= 0 && f.sel < int(m.items.size()) ? &m.items[size_t(f.sel)] : nullptr;
+    auto fill = it && it->thing ? g_cardFill.find(it->thing->kind) : g_cardFill.end();
+    Card c;
+    if (fill == g_cardFill.end() || !fill->second(it->thing->id, &c)) { g_cardShown = CardShown{}; return; }
+    if (c.title.empty()) c.title = it->label;
+    const std::string key = it->thing->kind + "|" + it->thing->id;
+    if (c.loading && g_cardShown.key == key && g_cardShown.tex >= 0) c.tex = g_cardShown.tex;  // keep it while it reloads
+    if (key != g_cardShown.key) g_cardShown = CardShown{key, c.tex, util::now()};
+    else if (c.tex != g_cardShown.tex) g_cardShown.tex = c.tex, g_cardShown.since = util::now();
+    const float in = std::min(1.f, float(util::now() - g_cardShown.since) / 0.20f);
+    const float ease = 1.f - (1.f - in) * (1.f - in) * (1.f - in);  // ease-out cubic
+    const float menuAlpha = g_alpha;
+    g_alpha = menuAlpha * (0.25f + 0.75f * ease);
+    const Style& frame = S(PMenu);
+    const float frameBorder = frame.rawBorder ? frame.borderWidth : frame.borderWidth > 0.f ? std::max(1.f, std::round(px1080(frame.borderWidth))) : 0.f;
+    const float cw = w * 1.04f, gap = PX(14.f + frameBorder);
+    float cx = x + w + gap;
+    if (cx + cw > 0.995f) cx = x - gap - cw;
+    cx = SnapX(cx);
+    const float ch = cw / std::clamp(c.aspect, 0.5f, 4.f) * (g_winW / g_winH);
+    const float top = SnapY(menuTop + th::BannerH + PY(6.f * (1.f - ease)));
+    drawCardFace(c, cx, top, cw, ch, ease);
     g_alpha = menuAlpha;
 }
 
@@ -5566,8 +6104,8 @@ void drawMenu() {
     const Style &sDesc = S(PDesc), &sFooter = S(PFooter), &sSearch = S(PSearch), &sBar = S(PScrollbar), &sThumb = S(PThumb);
     const Style &sHead = S(PHeading), &sOff = S(PDisabled);
     const float ease = 1.f - (1.f - g_fade) * (1.f - g_fade);
-    g_alpha = (phone::on() ? 1.f : ease) * sMenu.alpha;
-    const float x = menuX() - (phone::on() ? 0.f : (1.f - ease) * 0.015f), w = menuWidth();
+    g_alpha = ease * sMenu.alpha;
+    const float x = menuX() - (1.f - ease) * 0.015f, w = menuWidth();
     float y = menuY();
     Frame& f = g_nav.back();
     Menu& m = get(f.menu);
@@ -5598,7 +6136,7 @@ void drawMenu() {
     // (its rows, width, size and room), and each row's text wrapped once per text, not every frame.
     const Item* cur = n > 0 ? &m.items[size_t(f.sel)] : nullptr;
     auto rowDesc = [&](const Item* it) {  // a row's description as the box shows it (before the theme's case)
-        std::string d = it ? it->desc : i18n::tr("Nothing here yet.");
+        std::string d = it ? padWords(it->desc) : i18n::tr("Nothing here yet.");
         if (it && tagsOn() && thisVersion(it->newIn)) d = util::fmt(i18n::tr("New in %s.").c_str(), it->newIn) + " " + d;
         if (it && it->badge == Badge::Exp)
             d += settings.experimental ? "  [" + i18n::tr("EXP: built on natives not yet checked in game") + "]"
@@ -5611,7 +6149,7 @@ void drawMenu() {
     const float descPadX = sDesc.padX >= 0.f ? sDesc.padX : th::PadX, descPadY = sDesc.padY >= 0.f ? sDesc.padY : PY(6);
     const float descW = w - descPadX * 2.f - PX(6);
     const float footerH = settings.showHints && sFooter.visible ? th::FooterRowH * 2.f + PY(4) : 0.f;
-    const float room = (phone::on() ? phone::Y() + phone::uy(phone::H - 34.f) : 1.f - PY(6)) - footerH - yDesc;
+    const float room = 1.f - PY(6) - footerH - yDesc;
     // The page: its text size and the most lines any of its rows' descriptions take. Its rows are hashed every frame (a
     // page can rebuild with new text), and only a change wraps them again.
     static size_t s_pageSig = 0, s_pageLines = 1;
@@ -5619,7 +6157,7 @@ void drawMenu() {
     static int s_pageFont = 0;
     {
         auto mix = [](size_t h, size_t v) { return h ^ (v + size_t(0x9E3779B97F4A7C15ull) + (h << 6) + (h >> 2)); };
-        size_t sig = mix(mix(mix(std::hash<int>{}(f.menu), size_t(n)), size_t(tagsOn()) | size_t(settings.experimental) << 1),
+        size_t sig = mix(mix(mix(std::hash<int>{}(f.menu), size_t(n)), size_t(tagsOn()) | size_t(settings.experimental) << 1 | size_t(util::padFamily()) << 2),
                          mix(size_t(sDesc.textCase), size_t(g_allSeenPatches)));
         for (const Item& it : m.items)
             sig = mix(sig, mix(std::hash<std::string>{}(it.desc), size_t(reinterpret_cast<uintptr_t>(it.newIn)) ^ size_t(it.badge)));
@@ -6117,6 +6655,22 @@ void drawMenu() {
 }
 }  // namespace
 
+// The ScooterBros card (0.14.2, Daniel210191's #257): the menu's card in the same theme, apart from the menu's selection
+// and its last picture. On the left, its edge level with the game's minimap inset (62 px of 3840), centred a little above
+// the middle of the screen so the minimap stays clear. Only while the menu is closed and gone.
+void drawPhoneCard(const Card& c) {
+    if (g_fade > .001f || hidden() || isOpen()) return;
+    ensureTheme();
+    const float aspect = winAspect();
+    if (!(aspect > .25f && aspect < 12.f)) return;
+    const float w = std::min(.29f, .46f / aspect), h = w * aspect / 2.f;
+    constexpr float left = 31.f / 1920.f;
+    const float alpha = g_alpha;
+    g_alpha = 1.f;
+    drawCardFace(c, SnapX(left), SnapY(.43f - h * .5f), w, h, 1.f);
+    g_alpha = alpha;
+}
+
 // ---------------------------------------------------------------------------------------------
 //  Frame
 // ---------------------------------------------------------------------------------------------
@@ -6181,10 +6735,10 @@ static void worldsmithNoteTick(double now) {
     if (ini.geti("worldsmith_note", 0) != 0) return;
     ini.seti("worldsmith_note", 1);
     ini.save(file, nullptr);
-    util::notify("%s", (layer() == Layer::Shadder
-        ? i18n::tr("SHADDER's built-in trainer (worldsmith) also opens on RB + d-pad left. Switch it off in SHADDER's "
+    util::notify("%s", padWords(layer() == Layer::Shadder
+        ? i18n::tr("SHADDER's built-in trainer (worldsmith) also opens on RB + {Left}. Switch it off in SHADDER's "
                    "Launcher > Mods > Trainer Mod Menu, or give Kerosene another combo in Settings > Hotkeys.")
-        : i18n::tr("worldsmith is loaded too and also opens on RB + d-pad left. Give Kerosene another combo in "
+        : i18n::tr("worldsmith is loaded too and also opens on RB + {Left}. Give Kerosene another combo in "
                    "Settings > Hotkeys, or worldsmith another in its own settings.")).c_str());
 }
 
@@ -6323,6 +6877,8 @@ std::string themeValue(const std::string& key) {
     if (k == "selection_image_opacity") return numOf(S(PSelect).imageOpacity);
     if (k == "selection_color") return th::Sel ? hexOf(th::Sel) : "accent";
     if (k == "badge_new") return th::New ? hexOf(th::New) : "accent";
+    // 0.14.1 (#228): left out it follows arrow_text, so an empty value, never "accent" (the Studio would write that back)
+    if (k == "selected_arrow") return th::SelectedArrow ? hexOf(th::SelectedArrow) : "";
     if (k == "border_width") return numOf(th::BorderPx);
     if (k == "glow_size") return numOf(th::GlowPx);
     if (k == "padding") return numOf(th::PadX);
@@ -6455,23 +7011,15 @@ void tick(double now, float dt) {
         if (g_text.active) textInputFrame(now);
         pads::block(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);  // typing: every key
     } else {
-        if (phone::ask(now)) {}
-        else if (g_btn[B_TOGGLE].pressed || (g_pressedNow['P'] && !g_capturing)) { if (g_open) close(); else open(); }
-        else if (g_open && !phone::navigate()) navigate();
+        if (g_btn[B_TOGGLE].pressed || (g_pressedNow['P'] && !g_capturing)) { if (g_open) close(); else open(); }
+        else if (g_open) navigate();
         newTick(now);
         // Every key while a hotkey is being set, and (0.11.0) while the Esc that cleared one is held and half a second
         // after: Esc is the game's pause menu. 0.13.0: and while a key held when a text box closed is still held.
         if (g_swallowUp == VK_ESCAPE && g_down[VK_ESCAPE]) g_keepAllUntil = std::max(g_keepAllUntil, now + 0.25);
-        if (g_typedLinger) {
-            bool any = false;
-            for (int k = 0; k < 256; ++k) {
-                if (g_typedHeld[k] && !g_down[k]) g_typedHeld[k] = false;
-                any = any || g_typedHeld[k];
-            }
-            if (!any) {
-                g_typedLinger = false;
-                g_keepAllUntil = std::max(g_keepAllUntil, now + 0.15);
-            }
+        if (g_typedLinger && !typedLingerTick(now)) {
+            g_typedLinger = false;
+            g_keepAllUntil = std::max(g_keepAllUntil, now + 0.15);
         }
         const bool keepAll = g_capturing || now < g_keepAllUntil || g_typedLinger;
         if (g_open || keepAll || (g_blockLinger && anyMenuKeyHeld())) {
@@ -6498,9 +7046,45 @@ void tick(double now, float dt) {
     }
     static double nextMetrics = 0;
     if (now >= nextMetrics) { updateWindowMetrics(); nextMetrics = now + 0.5; }
-    if (phone::asking()) phone::drawPicker();
-    else phone::draw(dt);  // 0.13.1: Kerosene's own notifications (over or beside the menu)
+    board::draw(dt);  // 0.13.1: Kerosene's own notifications (over or beside the menu)
     studio::tick(now);  // 0.13.5: the Theme Studio saves, follows Undo / Redo keys, shows changes made elsewhere
 }
 
+}  // namespace ui
+
+
+namespace ui {
+void nocatStar(float x, float cy, float r, uint32_t c) {  // a flat star: its middle, r a share of the screen's height, x of its width
+    using namespace board;
+    const hud::Scope scope;
+    const float px = x * g_winW, py = cy * g_winH, big = r * g_winH, small_ = big * 0.45f;
+    c = Faded(c);
+    if (!havePoly()) return;
+    const auto at = [&](int i, float s, std::vector<float>& f) { const float a = -1.5707963f + 0.6283185f * float(i); f.push_back(px + std::cos(a) * s), f.push_back(py + std::sin(a) * s); };
+    for (int i = 0; i < 10; i += 2) {  // five kites: a polygon here has to bulge
+        std::vector<float> f{px, py};
+        at(i - 1, small_, f), at(i, big, f), at(i + 1, small_, f);
+        polyPx(f, c);
+    }
+}
+}  // namespace ui
+
+namespace ui {
+void nocatTopRow(const char* label, const char* desc, std::function<void()> fn) {  // the main page's first row for a while; no fn: gone again. Where you are on that page stays. Not from inside a row
+    std::vector<Item>& rows = g_menus[0].items;
+    const bool there = !rows.empty() && rows[0].key == label;
+    if (there == bool(fn)) return;
+    if (fn) {
+        g_menus[0].action(label, desc, std::move(fn));
+        std::rotate(rows.begin(), rows.end() - 1, rows.end());
+    } else rows.erase(rows.begin());
+    for (Frame& f : g_nav) if (f.menu == 0) f.sel = std::max(0, f.sel + (there ? -1 : 1)), clampScroll(f, int(rows.size()));
+    g_snap = true;
+}
+void nocatFace(int face, const std::string& s, float x, float cy, float size, uint32_t c, int align) {
+    const int was = g_font;
+    g_font = std::max(0, g_lookFont[std::clamp(face, 0, 2)]);
+    text(s, x, cy, size, c, align);
+    g_font = was;
+}
 }  // namespace ui

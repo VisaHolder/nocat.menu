@@ -1,0 +1,9 @@
+The menu's look since 0.4.
+
+Inter 3.019, by Rasmus Andersson and The Inter Project Authors (https://github.com/rsms/inter), SIL Open Font License 1.1, see Inter-OFL.txt.
+nocat\ui2\inter_regular.ttf, inter_medium.ttf and inter_title.ttf are weights 400, 500 and 650 of its variable font with the letters set a
+little closer, renamed "nocat Inter ...".
+
+The outline button pictures (nocat\ui2\bt_*.png): Kenney's Input Prompts (https://kenney.nl), CC0.
+The row icons (nocat\ui2\ic_*.png): Material Symbols, Google, Apache License 2.0.
+The picture at the top: our own, set in Yellowtail by Astigmatic, Apache License 2.0.

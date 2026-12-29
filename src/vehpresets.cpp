@@ -8,8 +8,8 @@
 //
 // Natives (letilav0/VISE's reading of build 1.0.2.1; the first three checked in game):
 //   0xC16C62D9131B10A7 _GET_POSSIBLE_PRESETS_FOR_VEHICLE (vehicle, out*): the presets of the car's current kit, as the
-//                      game's managed array (a pointer to it lands in the first cell): {.., count at +0x10, .., 4-byte
-//                      hashes from +0x28}
+//                      game's managed array (a pointer to it lands in the first cell): {.., count at +0x08, the size of
+//                      one (4) at +0x10, .., 4-byte hashes from +0x28}
 //   0x6641A3E95C5A9BCF _APPLY_VEHICLE_PRESET_BY_HASH (vehicle, preset): kit, parts and livery of that preset
 //   0xA94B764BC661FD57 _GET_MOD_ITEMS_ON_VEHICLE (vehicle, out*): the parts fitted now (same array layout)
 // Every call is checked with nativeExists first; arrays are read only after VirtualQuery says the memory is there.
@@ -30,7 +30,7 @@ namespace {
 constexpr uint64_t kPossible = 0xC16C62D9131B10A7ull;
 constexpr uint64_t kApply = 0x6641A3E95C5A9BCFull;
 constexpr uint64_t kItemsOn = 0xA94B764BC661FD57ull;
-constexpr uint32_t kBodyless[] = {0x526BC3A0u, 0x6459677Bu, 0x691E2C3Bu};  // sorted (binary search)
+constexpr uint32_t kBodyless[] = {0x1F500350u /* the standout Valiant Tempesta */, 0x526BC3A0u, 0x6459677Bu, 0x691E2C3Bu};  // sorted (binary search)
 // What each of them must keep: the parts of the model's plain kit that its police kit doesn't have at all (each kit's
 // item list in vehicleinfo.zmt, research/vehicles/NOTES.md). Everything else the preset takes off (the plain livery
 // and trim: D7D5E0F2 C4DEF766 4C36BF72 on a Stockade) is meant to go, and putting it back gave a Gruppe Sechs van.
@@ -44,6 +44,7 @@ constexpr Keep kKeep[] = {
     {0x6459677Bu, {0xD4F4F125u, 0x88201601u, 0xF4E59FE4u, 0x44FD5428u, 0x41158B4Cu, 0x720D918Du, 0xF53E76ADu, 0xBE101AADu,
                    0xE2FFD230u, 0x004DED54u, 0x7633AF9Du}},
     {0x691E2C3Bu, {0x5CB36189u, 0xF4594156u}},
+    {0x1F500350u, {0x5CB36189u, 0xF4594156u}},
 };
 bool keeps(uint32_t preset, uint32_t item) {
     for (const Keep& k : kKeep)
@@ -65,12 +66,19 @@ bool readablePtr(uint64_t p, size_t n) {
     return true;
 }
 
-// The game's managed array of 32-bit hashes (seen in game: 4-byte elements from +0x28, the count at +0x10).
+// The game's managed array of 32-bit hashes (4-byte elements from +0x28, the count at +0x08, the size of
+// one at +0x10: that size was taken for the count before, so only the first 4 were ever read).
 std::vector<uint32_t> readHashes(uint64_t arr) {
     std::vector<uint32_t> out;
     if (!readablePtr(arr, 0x28)) return out;
-    const uint64_t count = reinterpret_cast<const uint64_t*>(arr)[2];
-    if (count == 0 || count > 1024 || !readablePtr(arr + 0x28, size_t(count) * 4)) return out;
+    const uint32_t* head = reinterpret_cast<const uint32_t*>(arr);
+    const uint64_t count = head[2];
+    static bool s_said = false;
+    if (!s_said && count) {
+        s_said = true;
+        util::log("presets: the game's list: %u entries of %u bytes%s", head[2], head[4], head[4] == 4 ? "" : ": not the layout known, left alone");
+    }
+    if (head[4] != 4 || count == 0 || count > 1024 || !readablePtr(arr + 0x28, size_t(count) * 4)) return out;
     const uint32_t* d = reinterpret_cast<const uint32_t*>(arr + 0x28);
     for (uint64_t i = 0; i < count; ++i)
         if (d[i]) out.push_back(d[i]);
@@ -84,10 +92,25 @@ std::vector<uint32_t> arrayCall(uint64_t native, const Vehicle& v) {
     return readHashes(buf[0]);
 }
 
-bool sameSet(std::vector<uint32_t> a, std::vector<uint32_t> b) {
-    std::sort(a.begin(), a.end());
-    std::sort(b.begin(), b.end());
-    return a == b;
+// How many of A are in B.
+size_t shared(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
+    size_t n = 0;
+    for (uint32_t h : a) n += std::find(b.begin(), b.end(), h) != b.end();
+    return n;
+}
+// The parts once the game is done with a preset: it swaps them over the next frames, and read at once they are the last one's.
+std::vector<uint32_t> settled(const Vehicle& v, const std::vector<uint32_t>& before) {
+    std::vector<uint32_t> last = before;
+    int same = 0;
+    for (int f = 0; f < 60 && game::exists(v); ++f) {
+        WAIT(0);
+        std::vector<uint32_t> now = worn(v);
+        for (uint32_t h : items(v)) if (std::find(now.begin(), now.end(), h) == now.end()) now.push_back(h);  // older captures kept this list
+        same = now == last ? same + 1 : 0;
+        last.swap(now);
+        if (same >= (last == before ? 30 : 4)) break;  // no change at all for half a second: this one has the same parts
+    }
+    return last;
 }
 }  // namespace
 
@@ -98,6 +121,22 @@ bool bodyless(uint32_t preset) { return std::binary_search(std::begin(kBodyless)
 std::vector<uint32_t> possible(const Vehicle& v) { return arrayCall(kPossible, v); }
 
 std::vector<uint32_t> items(const Vehicle& v) { return arrayCall(kItemsOn, v); }
+std::vector<uint32_t> worn(const Vehicle& v) {
+    uint32_t b[700];
+    const int n = game::exists(v) ? ::getVehicleParts(v, b, 700) : 0;
+    return n > 0 ? std::vector<uint32_t>(b, b + std::min(n, 700)) : items(v);
+}
+
+// 0.15.1: a vehicle needs the game's mod component to hold parts. kItemsOn looks for it first and hands a list over only
+// when it's there (one without parts too). The natives that fit a part (0xF8D9720AB9633C40) and take one off
+// (0xBAF45734DD937C4E) don't look (read in 1.0.2.1's code): without the component they fault inside the lock every native
+// takes, nobody gives it back, and the game freezes. False when this build doesn't have kItemsOn: it can't be told then.
+bool unmoddable(const Vehicle& v) {
+    if (!game::exists(v) || !game::nativeOk(kItemsOn)) return false;
+    alignas(16) uint64_t buf[8] = {};
+    vh::invoke<void>(kItemsOn, v, reinterpret_cast<Any>(buf));
+    return buf[0] == 0;
+}
 
 bool apply(const Vehicle& v, uint32_t preset) {
     if (!game::exists(v) || !preset || !game::nativeOk(kApply)) return false;
@@ -155,12 +194,28 @@ uint32_t kitOf(const Vehicle& v) {
     return vmods::inspect(v, &info) ? vmods::kit(info) : 0;
 }
 
+// The preset that gives a captured vehicle's parts: every one of them, else the one with clearly the most (its paint or a part was
+// changed since). Worker fiber: each is put on and read once the game is done with it. 0: none of them. Older captures have only 4 parts:
+// all of them must be there. With a whole list the parts themselves go on afterwards, so the search ends after 3 seconds.
 uint32_t matchParts(const Vehicle& v, const std::vector<uint32_t>& candidates, const std::vector<uint32_t>& parts) {
+    if (parts.empty()) return 0;
+    const bool few = parts.size() <= 4;
+    const double end = util::now() + (few ? 10.0 : 3.0);
+    uint32_t best = 0;
+    size_t most = 0, size = 0, tried = 0;
+    std::vector<uint32_t> now = settled(v, {});
     for (uint32_t p : candidates) {
         if (!apply(v, p)) continue;
-        if (sameSet(items(v), parts)) return p;
+        now = settled(v, now);
+        ++tried;
+        const size_t n = shared(parts, now);
+        if (n > most || (n && n == most && now.size() < size)) most = n, best = p, size = now.size();
+        if (!few && n == parts.size()) break;
+        if (util::now() > end) break;
     }
-    return 0;
+    const bool good = few ? most == parts.size() : most * 10 >= parts.size() * 6;
+    util::log("presets: a captured car: %zu of %zu tried, best 0x%08X with %zu of its %zu parts%s", tried, candidates.size(), best, most, parts.size(), good ? "" : ": none of them");
+    return good ? best : 0;
 }
 
 // "name=Police Lowline;preset=0x..;presets=0x..,0x..;items=0x..,0x.." (vehicles.txt's 4th column) and back.

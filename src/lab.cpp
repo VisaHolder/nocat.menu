@@ -40,6 +40,8 @@
 //   wfit HASH MODE       give a weapon with an explicit landing mode: 0 keep (no swap), 1 swap (the game's pickup way, drops
 //                        the replaced one), 2 store, 3 swap removing the replaced one (what the menu uses)
 //   loadout              log every weapon on your body with its loadout kind and the game's carry class
+//   beards               every Facial Hair item (0.14.5): the pieces the game makes of it for the lead's body (a hidden
+//                        ped), and whether each has a key for them; "lab: beards:" lines, nothing put on
 //   wcat                 every weapon of the catalog (0.13.0): accepted by IS_WEAPON_VALID, group, carry class, and the unique variants
 //   wvar MOD             one unique variant (0.13.0), as Give Weapons > Unique Variants gives it: the gun, then its part, each step logged
 //   items                the Item Spawner's list against the game (0.13.0): what the collection tracks and has found, what you have
@@ -80,6 +82,54 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+#include "training_data.h"
+#include <string>
+namespace nocat::ported_play { bool lab(const std::string& cmd); }
+namespace nocat::ported_drive { bool lab(const std::string& cmd); }
+namespace nocat::ported_modes { bool lab(const std::string& cmd); }
+namespace nocat::ported_world { bool lab(const std::string& cmd); }
+namespace nocat::ported_pins { bool lab(const std::string& cmd); }
+namespace nocat::ported_trains { bool lab(const std::string& cmd); }
+namespace nocat::ported_engines { bool lab(const std::string& cmd); }
+namespace nocat::ported_fight { bool lab(const std::string& cmd); }
+namespace nocat::ported_extra { bool lab(const std::string& cmd); }
+namespace nocat::ported_photo { bool lab(const std::string& cmd); }
+namespace nocat::ported_power { bool lab(const std::string& cmd); }
+namespace nocat::ported_stance { bool lab(const std::string& cmd); }
+namespace nocat::ported_radio { bool lab(const std::string& cmd); }
+namespace nocat::ported_scene { bool lab(const std::string& cmd); }
+namespace nocat::ported_snow { bool lab(const std::string& cmd); }
+namespace nocat::ported_chaos { bool lab(const std::string& cmd); }
+namespace nocat::ported_looks { bool lab(const std::string& cmd); }
+namespace nocat::ported_wear { bool lab(const std::string& cmd); }
+namespace nocat::ported_tune { bool lab(const std::string& cmd); }
+namespace nocat::ported_stunts { bool lab(const std::string& cmd); }
+namespace nocat::ported_rescue { bool lab(const std::string& cmd); }
+namespace world { bool nocatGravityLab(const std::string& cmd); }   // worldfix_gravity
+namespace models { bool nocatPeopleLab(const std::string& cmd); }   // worldfix_people
+namespace nocat::ported_people { bool lab(const std::string& cmd); }
+namespace nocat::ported_route { bool lab(const std::string& cmd); }
+namespace nocat::ported_screen { bool lab(const std::string& cmd); }
+namespace nocat::ported_feel { bool lab(const std::string& cmd); }
+namespace nocat::ported_storm { bool lab(const std::string& cmd); }
+namespace nocat::ported_ball { bool lab(const std::string& cmd); }
+namespace nocat::ported_flight { bool lab(const std::string& cmd); }
+namespace nocat::ported_stunts2 { bool lab(const std::string& cmd); }
+namespace nocat::ported_funbits { bool lab(const std::string& cmd); }
+namespace nocat::ported_padhud { bool lab(const std::string& cmd); }
+namespace nocat::ported_views { bool lab(const std::string& cmd); }
+namespace nocat::ported_corefix { bool lab(const std::string& cmd); }
+namespace nocat::ported_better { bool lab(const std::string& cmd); }
+namespace nocat::ported_zworld { bool lab(const std::string& cmd); }
+namespace nocat::ported_darkcity { bool lab(const std::string& cmd); }
+namespace nocat::ported_zattack { bool lab(const std::string& cmd); }
+namespace nocat::ported_zplace { bool lab(const std::string& cmd); }
+namespace nocat::ported_heatfix { bool lab(const std::string& cmd); }
+namespace nocat::ported_allpads { bool lab(const std::string& cmd); }
+namespace nocat::ported_picture { bool lab(const std::string& cmd); }
+namespace nocat::ported_tidy { bool lab(const std::string& cmd); }
+namespace nocat::ported_mults { bool lab(const std::string& cmd); }
+namespace nocat::ported_qol { bool lab(const std::string& cmd); }
 #include <fstream>
 #include "drivetrain.h"
 namespace weapons { bool giveHand(const Ped& p, uint32_t w); }  // the tests

@@ -29,12 +29,21 @@
 // scaled by the entity's mass, so the same number moves a ped and a truck alike. The SDK has no GET_ENTITY_VELOCITY:
 // the inverter tells "still on the ground" from the height it was taken at.
 #include "kerosene.h"
+namespace nocat::ported_zworld { bool on(); }  // Zombie World
+#include "../ported/ported_better_math.inl"
+namespace nocat::ported_better { void zombieWalk(const Ped& p, bool on); }  // ported/ported_better.cpp
+namespace nocat::ported_fight {  // ported/ported_fight.cpp
+bool blastOn();
+void meleeBlast(const Ped& me, const Entity& e, Vector3 from, Vector3 at, float gap, bool target, double now);
+}
 #include "punch_rules.h"
+#include "../nocat/powershare.h"
 
 #include <algorithm>
 #include <cmath>
 #include <deque>
 
+#include "../nocat/feud.h"
 namespace sandbox {
 namespace {
 
@@ -48,14 +57,29 @@ struct Near {
     float d;
 };
 
+// 0.14.1 (issue #272 by GuitarFreak027): the scans already leave out the vehicle you're in (game::nearbyVehicles), but
+// the moment you got out it was just another car, so Force Field left on threw your own car across the map. The one you
+// were in last is yours too: never a target, as the Affects rows say ("your vehicle is never ..."). As Clear Area keeps
+// it (world.cpp).
+Vehicle lastMine() { return PLAYER::GET_PLAYERS_LAST_VEHICLE(); }
+// (0.15.0) The scans now find people in vehicles too: who rides with you is never a target.
+bool ridesWithMe(const Entity& e, const Vehicle& mine) {
+    if (!game::exists(mine) || !ENTITY::IS_ENTITY_A_PED(e)) return false;
+    const int seats = VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(mine);
+    for (int seat = -1; seat < seats; ++seat)
+        if (Entity(VEHICLE::GET_PED_IN_VEHICLE_SEAT(mine, seat)) == e) return true;
+    return false;
+}
+
 std::vector<Near> around(float radius, int affect) {
     std::vector<Near> out;
     const Vector3 c = game::coords(game::me());
+    const Vehicle last = affect != 1 ? lastMine() : Vehicle{}, mine = game::vehicle();
     auto add = [&](const Entity& e) {
-        if (!game::exists(e) || bodyguards::isBodyguard(e)) return;
+        if (!game::exists(e) || nocat::powershare::theirs(e) || bodyguards::isBodyguard(e) || (last.valid() && e == last)) return;
         const Vector3 p = game::coords(e);
         const float d = game::dist(p, c);
-        if (d <= radius) out.push_back({e, p, d});
+        if (d <= radius && !(d < 20.f && ridesWithMe(e, mine))) out.push_back({e, p, d});
     };
     if (affect != 2)
         for (const Ped& p : game::nearbyPeds(radius, kMaxPeds)) add(p);
@@ -91,6 +115,7 @@ void shockwave() {
     for (const Near& n : hit) pushAway(n, c, g_waveRadius, g_waveStrength, 0.35f);
     // The look of it: a harmless blast out of sight under your feet would still hurt you, so it goes off well below.
     if (g_waveBlast) FIRE::ADD_EXPLOSION(game::vec(c.x, c.y, c.z - 6.f), 2, 0.5f, TRUE, TRUE, 1.0f);
+    nocat::powershare::event(nocat::powershare::kWave, c, int(g_waveRadius * 10.f), int(g_waveStrength * 10.f), 35, g_waveAffect, 0);
     util::log("sandbox: shockwave %.0f m, strength %.0f: %d pushed", g_waveRadius, g_waveStrength, int(hit.size()));
 }
 
@@ -263,7 +288,12 @@ void releasePool() {
     jobs::post("Releasing the Vehicle Gun's vehicles", [pool] { for (uint64_t k : pool) game::releaseModel(k); });
 }
 
+void wakeCar(const Entity& e) {
+    if (ENTITY::IS_ENTITY_A_VEHICLE(e)) VEHICLE::SET_VEHICLE_FORWARD_SPEED(e, 1.f, FALSE);
+}
+
 void startBoost(const Entity& v, Vector3 vel) {
+    wakeCar(v);
     ENTITY::FREEZE_ENTITY_POSITION(v, FALSE);
     ENTITY::SET_ENTITY_DYNAMIC(v, TRUE);
     PHYSICS::ACTIVATE_PHYSICS(v);
@@ -457,6 +487,7 @@ void fallTick(double now) {
         }
         ENTITY::FREEZE_ENTITY_POSITION(f.e, FALSE);
         ENTITY::SET_ENTITY_DYNAMIC(f.e, TRUE);
+        wakeCar(f.e);
         PHYSICS::ACTIVATE_PHYSICS(f.e);
         ENTITY::SET_ENTITY_VELOCITY(f.e, game::vec(0.f, 0.f, -12.f));
         ++i;
@@ -569,28 +600,13 @@ void rainTick(Rain& r, double now) {
 }
 
 // ---- Meteor Shower ----
-bool g_meteor = false;
-float g_metRadius = 60.f, g_metSafe = 12.f, g_metRate = 1.5f, g_metSize = 1.f;
-int g_metType = 0;  // the game's explosion type (0: the one Explosive Landing uses)
-double g_metNext = 0;
-
-void meteorTick(double now) {
-    if (!g_meteor || now < g_metNext) return;
-    g_metNext = now + 1.0 / std::max(g_metRate, 0.1f);
-    const Vector3 c = game::coords(game::me());
-    const float lo = std::min(g_metSafe, g_metRadius - 1.f);
-    const float a = float(rand()) / RAND_MAX * 6.2831853f;
-    const float d = lo + (g_metRadius - lo) * std::sqrt(float(rand()) / RAND_MAX);
-    Vector3 at = game::vec(c.x + std::cos(a) * d, c.y + std::sin(a) * d, c.z);
-    float gz = 0.f;  // the ground there; a roof or a probe that failed far from you: your height
-    if (game::groundZ(at, &gz) && std::fabs(gz - c.z) < 40.f) at.z = gz;
-    FIRE::ADD_EXPLOSION(at, g_metType, g_metSize, TRUE, FALSE, 0.4f);
-}
+bool g_meteor = false;  // ported/ported_power_meteors.inl
 
 // ---- Ejector Seat ----
 float g_ejectSpeed = 35.f;
 bool g_ejectBlow = false, g_ejectSafe = true;
 bool g_safeOn = false;
+Ped g_safeWho;  // who can't be hurt until the ground
 double g_safeFrom = 0, g_blowAt = 0;
 Vehicle g_blowVeh;
 // The launch itself (in game, 2026-12-13: put 3 m over the roof and sent up, it felt like a teleport): out of the seat
@@ -614,6 +630,7 @@ void eject() {
     if (g_ejectSafe && !player::state().god) {
         ENTITY::SET_ENTITY_INVINCIBLE(me, TRUE);
         g_safeOn = true;
+        g_safeWho = me;
         g_safeFrom = util::now();
     }
     if (g_ejectBlow) { g_blowVeh = v; g_blowAt = util::now() + 0.4; }  // once you're clear of it
@@ -640,7 +657,7 @@ void ejectTick(double now) {
     }
     // Safe Landing: no damage until you're down (or 20 s), then back as it was (God Mode keeps its own).
     if (g_safeOn && now - g_safeFrom > 1.0) {
-        const Ped me = game::me();
+        const Ped me = game::exists(g_safeWho) ? g_safeWho : game::me();
         if (!ENTITY::IS_ENTITY_IN_AIR(me) || now - g_safeFrom > 20.0) {
             g_safeOn = false;
             if (!player::state().god) ENTITY::SET_ENTITY_INVINCIBLE(me, FALSE);
@@ -673,12 +690,13 @@ std::vector<Near> aroundPoint(Vector3 c, float radius, float below, float above,
     std::vector<Near> out;
     const Vector3 me = game::coords(game::me());
     const float reach = std::min(250.f, game::dist(me, c) + radius + above);
+    const Vehicle last = affect != 1 ? lastMine() : Vehicle{}, mine = game::vehicle();  // #272: your last vehicle, as in around()
     auto add = [&](const Entity& e) {
-        if (!game::exists(e) || bodyguards::isBodyguard(e) || inMag(e)) return;
+        if (!game::exists(e) || nocat::powershare::theirs(e) || bodyguards::isBodyguard(e) || inMag(e) || (last.valid() && e == last)) return;
         const Vector3 p = game::coords(e);
         const float dx = p.x - c.x, dy = p.y - c.y;
         const float d = std::sqrt(dx * dx + dy * dy);
-        if (d <= radius && p.z >= c.z - below && p.z <= c.z + above) out.push_back({e, p, d});
+        if (d <= radius && p.z >= c.z - below && p.z <= c.z + above && !(game::dist(p, me) < 20.f && ridesWithMe(e, mine))) out.push_back({e, p, d});
     };
     if (affect != 2)
         for (const Ped& p : game::nearbyPeds(reach, kFarPeds)) add(p);
@@ -836,7 +854,7 @@ float g_tRadius = 18.f, g_tHeight = 45.f, g_tSpin = 25.f, g_tLift = 12.f, g_tSpe
 int g_tMove = 0, g_tAffect = 0;
 Vector3 g_tc{}, g_tTarget{};  // the foot of the funnel, and where it heads
 bool g_tPlaced = false;
-double g_tScan = 0, g_tRetarget = 0, g_tLast = 0;
+double g_tScan = 0, g_tCatch = 0, g_tRetarget = 0, g_tLast = 0;
 std::vector<Caught> g_tCaught;
 struct Flung { Entity e; double until; };
 std::vector<Flung> g_tFlung;  // thrown out at the top: not caught again for a moment, so it falls
@@ -861,6 +879,113 @@ void tornadoHere() {
     Vector3 at;
     if (cameraHit(300.f, &at, nullptr)) placeTornado(at); else tornadoAhead();
     if (!g_tornado) { g_tornado = true; }
+}
+
+// Takes You Too: the same wind on you, or on the vehicle you're in, and the ground shakes as it comes near (XS 41f57da, licenses/ported/better.txt).
+// What it does to you ends well: no damage from being taken until you're down again (the ejector seat's Safe Landing).
+extern bool g_quake;  // the Earthquake, further down: it has its own shaking
+bool g_tYou = false;
+Ped g_tWho{};              // who it had last
+Vector3 g_tVel{};          // on foot: how fast it carries you
+Vector3 g_tWas{};
+bool g_tHas = false, g_tCarry = false;  // it has you now; you're moved by hand, as the limp body doesn't follow
+float g_tAsked = 0, g_tMoved = 0;
+double g_tLetGo = 0, g_tFree = 0, g_tKick = 0, g_tShake = 0, g_tYouAt = 0;  // let go then (0: it hasn't had you), left alone until, last knock, next shake
+// On foot you go limp first (the game's own request, as ported_stunts_jet.inl does it): legs that stand hold their own speed, and a push doesn't tip them. A body that still
+// doesn't follow (No Ragdoll, or the game refuses) is moved frame by frame, as Ground Slam does it, and stops at walls and roofs.
+void tornadoCarry(const Ped& me, const Vector3& at, float dt) {
+    Vector3 step = game::vec(g_tVel.x * dt, g_tVel.y * dt, g_tVel.z * dt), hit;
+    const float flat = std::sqrt(step.x * step.x + step.y * step.y);
+    if (flat > 0.001f && probe(at, game::vec(at.x + step.x * (1.f + 0.6f / flat), at.y + step.y * (1.f + 0.6f / flat), at.z), 1 | 2 | 16, me, &hit, nullptr)) {
+        g_tVel.x *= -0.3f, g_tVel.y *= -0.3f;
+        step.x = step.y = 0.f;
+    }
+    if (probe(at, game::vec(at.x, at.y, at.z + step.z + (step.z < 0.f ? -1.1f : 1.1f)), 1 | 2 | 16, me, &hit, nullptr)) g_tVel.z = step.z = 0.f;
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, game::vec(at.x + step.x, at.y + step.y, at.z + step.z), FALSE, FALSE, FALSE, -1.0f);
+}
+bool goLimp(const Ped& p) {
+    constexpr uint64_t kLimp = 0x54B629567F80CD9Aull;  // _REQUEST_RAGDOLL_FOR_PED
+    if (PED::IS_PED_RAGDOLL(p) & 0xFF) return true;
+    if (player::state().noRagdoll || !game::nativeOk(kLimp)) return false;
+    alignas(16) uint32_t ask[32] = {0x4349E22Bu, 1500, 4000};  // relax
+    return (vh::invoke<BOOL>(kLimp, p, ask) & 0xFF) != 0;
+}
+void tornadoYou(double now) {
+    const float dt = float(std::clamp(now - g_tYouAt, 0.0, 0.1));
+    g_tYouAt = now;
+    if (!g_tLetGo && !(g_tornado && g_tYou)) return;
+    const Ped me = game::me();
+    if (!game::exists(me)) return;
+    if (g_tWho.valid() && g_tWho != me) {  // you're someone else now: the one before is as he was
+        if (g_safeOn) { g_safeOn = false; if (game::exists(g_tWho)) ENTITY::SET_ENTITY_INVINCIBLE(g_tWho, FALSE); }
+        g_tWho = Ped{};
+        g_tLetGo = 0;
+    }
+    const auto safe = [&] {
+        if (player::state().god) return;
+        if (!g_safeOn) ENTITY::SET_ENTITY_INVINCIBLE(me, TRUE);
+        g_safeOn = true;
+        g_safeWho = me;
+        g_safeFrom = now;
+        g_tWho = me;
+    };
+    const bool may = g_tornado && g_tYou && g_tPlaced && !(ENTITY::IS_ENTITY_DEAD(me) & 0xFF) && weatherfix::missionNow() != 1 && !noclip::active() && !freecam::active() && !spooner::active() && !teleport::busy();
+    bool taken = false;
+    if (may) {
+        const Vehicle mine = game::vehicle();
+        const bool car = game::exists(mine);
+        const Entity e = car ? Entity(mine) : Entity(me);
+        const Vector3 p = game::coords(e);
+        const nocat::better::Funnel f{g_tRadius * 1.5f, g_tRadius * 0.35f, g_tHeight, g_tSpin, g_tLift};
+        const nocat::better::Air from{p.x - g_tc.x, p.y - g_tc.y, p.z - g_tc.z};
+        const float d = std::sqrt(from.x * from.x + from.y * from.y);
+        if (d < 90.f && now >= g_tShake && !g_quake) {
+            g_tShake = now + 0.35 + (rand() % 20) / 100.0;
+            CAM::SHAKE_GAMEPLAY_CAM(int(util::joaat("JOLT_SHAKE")), 0.6f * (1.f - d / 90.f));
+        }
+        if (now >= g_tFree && from.z <= f.top && (car || g_tHas || d < g_tRadius)) {
+            if (!g_tHas) {  // its speed as it's caught; a parked car's physics sleep
+                const Vector3 v = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE);
+                g_tVel = game::vec(v.x, v.y, std::max(0.f, v.z));
+                g_tWas = p;
+                g_tCarry = false;
+                g_tAsked = g_tMoved = 0.f;
+                g_tKick = 0;
+                if (car) { ENTITY::FREEZE_ENTITY_POSITION(e, FALSE); PHYSICS::ACTIVATE_PHYSICS(e); }
+            }
+            Vector3 v = car ? vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE) : g_tVel;
+            nocat::better::Air go{v.x, v.y, v.z};
+            if (nocat::better::wind(f, from, &go, dt)) {
+                taken = true;
+                safe();
+                if (car) {
+                    ENTITY::SET_ENTITY_VELOCITY(e, game::vec(go.x, go.y, go.z));
+                } else {
+                    go.z -= 9.8f * std::max(0.f, 1.f - d / f.reach) * dt;  // your speed is kept here, where nothing pulls it down
+                    g_tVel = game::vec(go.x, go.y, go.z);
+                    if (g_tHas) {
+                        g_tAsked += std::sqrt(go.x * go.x + go.y * go.y + go.z * go.z) * dt;
+                        g_tMoved += game::dist(p, g_tWas);
+                        if (g_tAsked > 3.f) {
+                            if (!g_tCarry && g_tMoved < g_tAsked * 0.4f) { g_tCarry = true; util::log("tornado: you don't follow (%.1f of %.1f m): carried by hand", g_tMoved, g_tAsked); }
+                            g_tAsked = g_tMoved = 0.f;
+                        }
+                    }
+                    g_tWas = p;
+                    if (!g_tCarry && now - g_tKick > 0.3) { g_tKick = now; goLimp(me); }
+                    if (g_tCarry) tornadoCarry(me, p, dt);
+                    ENTITY::SET_ENTITY_VELOCITY(me, g_tVel);
+                }
+                if (from.z > f.top * 0.95f) g_tFree = now + 6.0;  // out of the top: it lets you fall
+            }
+        }
+    }
+    if (g_tHas && !taken) g_tFree = now + 6.0;  // thrown out, at the side too: not caught again on the way down
+    g_tHas = taken;
+    if (taken) { g_tLetGo = now; return; }
+    if (!g_tLetGo) return;
+    if (now - g_tLetGo < 20.0 && ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, TRUE) > 3.f) safe();  // on the way down
+    else { g_tLetGo = 0; g_tWho = Ped{}; }  // the rest is ejectTick's: normal again a second after you're down
 }
 
 void tornadoTick(double now) {
@@ -899,6 +1024,9 @@ void tornadoTick(double now) {
         g_tFlung.erase(std::remove_if(g_tFlung.begin(), g_tFlung.end(),
                                       [&](const Flung& f) { return now > f.until || !game::exists(f.e); }),
                        g_tFlung.end());
+    }
+    if (now >= g_tCatch) {
+        g_tCatch = now + 0.25;  // (0.15.0) 4 times a second: the scan sees far more than it did
         std::vector<Near> found = aroundPoint(g_tc, g_tRadius, 5.f, g_tHeight, g_tAffect);
         found.erase(std::remove_if(found.begin(), found.end(),
                                    [](const Near& n) {
@@ -1065,6 +1193,7 @@ bool g_hole = false, g_holeSwallow = true;
 int g_hLook = 0;  // kLooks
 float g_hRadius = 40.f, g_hPull = 20.f, g_hSwirl = 0.3f, g_hLift = 8.f, g_hCore = 3.f;
 int g_hAffect = 0, g_hSwallowed = 0;
+unsigned g_collapses = 0;  // for the other players (powershare.cpp)
 Vector3 g_hc{};
 bool g_hPlaced = false;
 double g_hScan = 0;
@@ -1100,7 +1229,7 @@ void holeTick(double now) {
     }
     if (!g_hPlaced) holeHere();
     if (now >= g_hScan) {
-        g_hScan = now + 0.1;
+        g_hScan = now + 0.25;
         catchNew(g_hCaught, aroundPoint(g_hc, g_hRadius, g_hRadius, g_hRadius, g_hAffect), now);
     }
     // Toward the core, faster the closer it gets, with a little swirl; inside the core it's gone (or held there).
@@ -1143,6 +1272,7 @@ void collapse() {
     const Vector3 c = g_hc;
     std::vector<Caught> list;
     list.swap(g_hCaught);
+    ++g_collapses;
     g_hole = false;
     g_hPlaced = false;
     for (Caught& k : list)
@@ -1375,7 +1505,8 @@ void fireTick(double now) {
 // A shot (IS_PED_SHOOTING, the Vehicle Gun's test) at a ped, vehicle or prop: the camera's line finds it, as the gun
 // modes on the Weapons page do. Freeze Gun: it stops where it is, in the air too; shoot it again to let it go.
 // Gravity Gun: it loses its gravity and rises for Float Time, then falls.
-bool g_freezeGun = false, g_gravGun = false;
+bool g_freezeGun = false, g_gravGun = false;  // g_gravGun: the Float Gun
+bool g_liftGun = false;                       // the Gravity Gun: ported/ported_power_gun.inl
 float g_ggLift = 4.f, g_ggTime = 6.f;
 double g_gunNext = 0;
 std::vector<Entity> g_frozen;
@@ -1490,7 +1621,7 @@ void chainTick(double now) {
         return;
     }
     if (now < g_chainNext) return;
-    g_chainNext = now + 0.1;
+    g_chainNext = now + 0.25;
     std::vector<Vehicle> alive;
     std::vector<Vector3> blasts;
     for (const Vehicle& v : game::nearbyVehicles(150.f, 64)) {
@@ -1511,8 +1642,7 @@ void chainTick(double now) {
 
 // ---- Zombie Mode ----
 // The peds around you are split once each: Infected Share of them turn (fists only, every other event ignored) and
-// go after the nearest ped that didn't, and you too with Includes You; the others are left to run. Riot Mode's way of
-// starting a fight (world.cpp: TASK_COMBAT_PED, again when they stop).
+// go after the nearest ped that didn't, and you too with Includes You; the others are left to run. The fight itself: feud.h.
 bool g_zombies = false, g_zYou = true;
 int g_zShare = 50;
 float g_zRadius = 60.f;
@@ -1524,12 +1654,19 @@ std::vector<Turned> g_turned;
 double g_zNext = 0;
 
 void stopZombies() {
+    nocat::feud::end(nocat::feud::kZombies);
     for (const Turned& t : g_turned)
         if (t.zombie && game::exists(t.p) && !PED::IS_PED_DEAD_OR_DYING(t.p, TRUE)) {
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(t.p, FALSE);
+            nocat::ported_better::zombieWalk(t.p, false);
             TASK::CLEAR_PED_TASKS(t.p, FALSE, FALSE);
         }
     g_turned.clear();
+}
+
+void zombieRow() {
+    if (g_zombies && nocat::ported_zworld::on()) { g_zombies = false; util::notify("Everyone is a zombie already: end Zombie World first"); return; }
+    if (!g_zombies && !nocat::ported_zworld::on()) stopZombies();
 }
 
 void zombieTick(double now) {
@@ -1547,26 +1684,13 @@ void zombieTick(double now) {
             const uint32_t fists = WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(n.e);
             if (fists) WEAPON::SET_CURRENT_PED_WEAPON(n.e, fists, TRUE, 0, FALSE, FALSE, 0);
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(n.e, TRUE);
-            PED::SET_PED_COMBAT_ATTRIBUTES(n.e, 46, TRUE);  // always fights
-            PED::SET_PED_COMBAT_ATTRIBUTES(n.e, 5, TRUE);   // fights armed peds with its fists
         }
+        nocat::feud::join(n.e, nocat::feud::kZombies, z ? 0 : 1, z);  // the zombies' and the others' side: enemies; only the zombies are told to fight
         g_turned.push_back({n.e, z});
     }
-    const Ped me = game::me();
-    const Vector3 mine = game::coords(me);
-    for (const Turned& z : g_turned) {
-        if (!z.zombie || PED::IS_PED_DEAD_OR_DYING(z.p, TRUE)) continue;
-        const Vector3 at = game::coords(z.p);
-        Ped target;
-        float best = g_zYou ? game::dist(at, mine) : 1e9f;
-        if (g_zYou) target = me;
-        for (const Turned& t : g_turned) {
-            if (t.zombie || PED::IS_PED_DEAD_OR_DYING(t.p, TRUE)) continue;
-            const float d = game::dist(at, game::coords(t.p));
-            if (d < best) { best = d; target = t.p; }
-        }
-        if (target.valid() && !PED::IS_PED_IN_COMBAT(z.p, target)) TASK::TASK_COMBAT_PED(z.p, target, 0, 0, 0, 0);
-    }
+    nocat::feud::round(nocat::feud::kZombies, now, g_zYou ? nocat::feud::kNearestYou : nocat::feud::kLeaveYou);
+    for (const Turned& z : g_turned)
+        if (z.zombie && !PED::IS_PED_DEAD_OR_DYING(z.p, TRUE)) nocat::ported_better::zombieWalk(z.p, true);  // the game forgets it with every new task
 }
 
 // ---- Super Punch ----
@@ -1593,6 +1717,7 @@ struct Punched {
 };
 std::vector<Punched> g_punched;
 std::vector<punch::Sample> g_punchHistory;
+std::vector<Ped> g_punchPeds;      // the people near you, from the same scans
 std::vector<Vehicle> g_punchCars;  // vehicles whose body could be within reach, from a wide scan 5 times a second
 double g_punchCarsAt = -1;
 Ped g_punchOwner;
@@ -1695,7 +1820,8 @@ bool throwFrom(const Entity& e, Vector3 from, double now, float speed, float up,
 }
 
 void punchTick(double now) {
-    if (!g_punch && g_punched.empty() && g_punchFalls.empty()) {
+    const bool blast = nocat::ported_fight::blastOn(), hits = g_punch || blast;
+    if (!hits && g_punched.empty() && g_punchFalls.empty()) {
         g_punchHistory.clear();
         g_punchCars.clear();
         g_punchCarsAt = -1;
@@ -1707,11 +1833,11 @@ void punchTick(double now) {
         g_punchOwner = by;
         g_punchHistory.clear();
     }
-    const bool busy = (g_punch || !g_punchFalls.empty() || !g_punched.empty()) && grappling(by);
+    const bool busy = (hits || !g_punchFalls.empty() || !g_punched.empty()) && grappling(by);
     finishPunchFalls(now, by, busy);
-    const Vehicle mine = g_punch || !g_punched.empty() ? game::vehicle() : Vehicle{};
+    const Vehicle mine = hits || !g_punched.empty() ? game::vehicle() : Vehicle{};
     const bool validRide = mine.valid() && game::exists(mine);
-    const bool mounted = validRide || (g_punch && PED::IS_PED_IN_ANY_VEHICLE(by, FALSE, FALSE, FALSE));
+    const bool mounted = validRide || (hits && PED::IS_PED_IN_ANY_VEHICLE(by, FALSE, FALSE, FALSE));
     const bool riding = validRide && player::isRidingBike(by);
     const auto travel = !mounted ? punch::Travel::Foot : riding ? punch::Travel::Bike : punch::Travel::Vehicle;
     // An impact can report damage again while the player is getting out. Start a new baseline on exit.
@@ -1742,8 +1868,9 @@ void punchTick(double now) {
             g_punched.pop_back();
         } else ++i;
     }
-    if (!g_punch || travel == punch::Travel::Vehicle) {
+    if (!hits || travel == punch::Travel::Vehicle) {
         g_punchHistory.clear();
+        g_punchPeds.clear();
         g_punchCars.clear();
         g_punchCarsAt = -1;
         return;
@@ -1782,6 +1909,10 @@ void punchTick(double now) {
         punch::Vitals v;
         v.player = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(e, by, TRUE, FALSE) != FALSE;
         if (riding) v.mount = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(e, mine, TRUE, FALSE) != FALSE;
+        if (!vehicle && v.player) {
+            v.downed = PED::IS_PED_RAGDOLL(e) ||
+                       (game::nativeOk(0x0D0FF113D58B1E2Aull) && TASK::IS_PED_GETTING_UP(e));
+        }
         if (vehicle) {
             v.body = VEHICLE::GET_VEHICLE_BODY_HEALTH(e);
             v.engine = VEHICLE::GET_VEHICLE_ENGINE_HEALTH(e);
@@ -1803,7 +1934,8 @@ void punchTick(double now) {
         if (!punch::landed(previous, current, vehicle, melee, target == e, nearBody, now - g_lastShot <= 0.5, now, travel)) return;
         current.fired = now;
         if (v.player) ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
-        if (!throwFrom(e, c, now, g_punchSpeed, g_punchUp, true)) return;
+        if (blast && !mounted) nocat::ported_fight::meleeBlast(by, e, c, at, vehicle ? surface : d, target == e, now);
+        if (!g_punch || !throwFrom(e, c, now, g_punchSpeed, g_punchUp, true)) return;
         util::log("sandbox: super punch %s at %.1f m (melee %d, target %d)", ENTITY::IS_ENTITY_A_PED(e) ? "ped" : "vehicle", d,
                   melee ? 1 : 0, target == e ? 1 : 0);
         if (g_punchWave && !busy)
@@ -1813,11 +1945,11 @@ void punchTick(double now) {
                 pushAway(n, at, 6.f, g_punchSpeed * 1.2f, 0.4f);
             }
     };
-    for (const Ped& p : game::nearbyPeds(8.f, 24)) look(p, false);
     // A bus's or a truck's ends are more than 6 m from its middle, so vehicles come from a 24 m scan, but only 5 times a
     // second: kept are the ones whose box could reach you soon (3 m to spare); every frame looks at those alone.
     if (g_punchCarsAt < 0 || now - g_punchCarsAt >= 0.2 || now < g_punchCarsAt) {
         g_punchCarsAt = now;
+        g_punchPeds = game::nearbyPeds(10.f, 32);  // look() takes them up to 6 m
         g_punchCars.clear();
         for (const Vehicle& v : game::nearbyVehicles(24.f, 32)) {
             Vector3 lo{}, hi{};
@@ -1828,6 +1960,7 @@ void punchTick(double now) {
                 g_punchCars.push_back(v);
         }
     }
+    for (const Ped& p : g_punchPeds) look(p, false);
     for (const Vehicle& v : g_punchCars) look(v, true);
     if (by != game::me()) look(game::me(), false);
     g_punchHistory.swap(seen);
@@ -1923,6 +2056,7 @@ void igniteTick(double now) {
             if (l.e == p) lit = true;
         if (lit) continue;
         const float d = game::dist(game::coords(p), c);
+        if (driving && ridesWithMe(p, v)) continue;
         const bool touch = driving ? (ENTITY::IS_ENTITY_TOUCHING_ENTITY(v, p) || (fast && d < 3.f)) : d <= g_igRange;
         if (!touch) continue;
         FIRE::START_ENTITY_FIRE(p, 0.f, 0, 0);
@@ -2165,7 +2299,7 @@ void lowGravTick(double now) {
         if (g_lgWhich != 2 && game::exists(mine)) want.push_back(mine);
         if (g_lgWhich != 0)
             for (const Vehicle& v : game::nearbyVehicles(g_lgRadius, 64))
-                if (game::exists(v) && v != mine && !bodyguards::isBodyguard(v) && !inMag(v)) want.push_back(v);
+                if (game::exists(v) && v != mine && !nocat::powershare::theirs(v) && !bodyguards::isBodyguard(v) && !inMag(v)) want.push_back(v);
         for (const Vehicle& v : g_light)
             if (game::exists(v) && std::find(want.begin(), want.end(), v) == want.end())
                 ENTITY::SET_ENTITY_HAS_GRAVITY(v, TRUE);
@@ -2240,6 +2374,7 @@ void slamTick(double now) {
             g_slamSafeUntil = now + 0.6;
             const Vector3 c = game::coords(me);
             for (const Near& n : around(g_slamRadius, 0)) pushAway(n, c, g_slamRadius, g_slamStrength, 0.5f);
+            nocat::powershare::event(nocat::powershare::kWave, c, int(g_slamRadius * 10.f), int(g_slamStrength * 10.f), 50, 0, 0);
             CAM::SHAKE_GAMEPLAY_CAM(int(util::joaat("JOLT_SHAKE")), 1.5f);
             if (g_slamBlast) FIRE::ADD_EXPLOSION(game::vec(c.x, c.y, c.z - 0.8f), 0, 1.f, TRUE, FALSE, 1.f);
             util::log("sandbox: ground slam after %.2f s", t);
@@ -2330,16 +2465,24 @@ void recoverAfterReload() {
     else if (n > 0) util::log("sandbox: after the reload, %d of the %d things it had made were deleted", gone, n);
 }
 
+// for ported/ported_power.cpp
+bool* nocatGravGun() { return &g_liftGun; }
+bool* nocatMeteor() { return &g_meteor; }
+bool nocatHeld(const Entity& e) { return g_held.valid() && g_held == e; }  // Telekinesis has it
+
 void reset() {
     g_field = false;
     g_invert = false;
     g_vehGun = false;
     g_carRain.on = g_pedRain.on = false;
     g_meteor = false;
-    if (g_safeOn && !player::state().god) ENTITY::SET_ENTITY_INVINCIBLE(game::me(), FALSE);
+    if (g_safeOn && !player::state().god) ENTITY::SET_ENTITY_INVINCIBLE(game::exists(g_safeWho) ? g_safeWho : game::me(), FALSE);
     g_safeOn = false;
     g_blowAt = 0;
     g_tornado = false;
+    g_tHas = false;
+    g_tLetGo = 0;
+    g_tWho = Ped{};
     pfx::stopAll(g_tFx);
     g_tFx.clear();
     releaseAll(g_tCaught);
@@ -2366,7 +2509,7 @@ void reset() {
     }
     g_zombies = false;
     stopZombies();
-    g_freezeGun = g_gravGun = false;
+    g_freezeGun = g_gravGun = g_liftGun = false;
     unfreezeAll();
     g_ragGun = false;
     unspareAll();
@@ -2384,6 +2527,40 @@ void reset() {
     g_shots.clear();
     flushMag();
     dropAll();
+}
+
+void powers(nocat::powershare::Powers& p) {
+    p.tornado = g_tornado && g_tPlaced;
+    p.hole = g_hole && g_hPlaced;
+    p.swallow = g_holeSwallow;
+    p.tAffect = g_tAffect;
+    p.hAffect = g_hAffect;
+    p.collapses = g_collapses;
+    p.tAt = g_tc;
+    p.hAt = g_hc;
+    p.tRadius = g_tRadius;
+    p.tHeight = g_tHeight;
+    p.tSpin = g_tSpin;
+    p.tLift = g_tLift;
+    p.hRadius = g_hRadius;
+    p.hPull = g_hPull;
+    p.hSwirl = g_hSwirl;
+    p.hCore = g_hCore;
+    p.quake = g_quake;
+    p.qStrength = g_quakeStrength;
+    p.qRadius = g_quakeRadius;
+    p.field = g_field;
+    p.fRadius = g_fieldRadius;
+    p.fStrength = g_fieldStrength;
+    p.fAffect = g_fieldAffect;
+    p.invert = g_invert;
+    p.iRadius = g_invRadius;
+    p.iCeiling = g_ceiling;
+    p.iLift = g_lift;
+    p.iAffect = g_invAffect;
+    p.light = g_lowGrav && g_lgWhich != 0;
+    p.lRadius = g_lgRadius;
+    p.lShare = g_lgShare;
 }
 
 void tick(double now) {
@@ -2406,9 +2583,9 @@ void tick(double now) {
     rainTick(g_carRain, now);
     rainTick(g_pedRain, now);
     fallTick(now);
-    meteorTick(now);
     ejectTick(now);
     tornadoTick(now);
+    tornadoYou(now);
     holeTick(now);
     tkTick(now);
     fireTick(now);
@@ -2474,8 +2651,8 @@ int buildMenu() {
         .link("Car Rain Settings", carRainM, "Which vehicles, how wide, how high, how often, how many stay.")
         .toggle("Ped Rain", &g_pedRain.on, "People (or animals) fall from the sky around you.").noSave()
         .link("Ped Rain Settings", pedRainM, "Who falls, how wide, how high, how often, how many stay.")
-        .toggle("Meteor Shower", &g_meteor, "Explosions hit random spots around you, never inside the safe radius.").noSave()
-        .link("Meteor Shower Settings", meteorM, "How wide, how often, how big, and the safe radius.")
+        .toggle("Meteor Shower", &g_meteor, "Burning rocks fall out of the sky around you and explode.").noSave()
+        .link("Meteor Shower Settings", meteorM, "How many, how big, how close, and single strikes.")
         .action("Ejector Seat", "Out of your vehicle and straight up. Bind it to a key under Settings > Key Bindings.",
                 [] { eject(); })
         .link("Ejector Seat Settings", ejectM, "How high, a safe landing, and the vehicle blowing up.")
@@ -2492,9 +2669,11 @@ int buildMenu() {
         .toggle("Fire Trail", &g_fireTrail, "Fires start behind you as you run or drive.").noSave()
         .link("Fire Trail Settings", fireM, "How far apart, how long they burn, how many at once.")
         .toggle("Freeze Gun", &g_freezeGun, "Whatever you shoot freezes where it is, even in the air. Shoot it again "
-                "to let it go.", [] { if (g_freezeGun) g_gravGun = false; })
-        .toggle("Gravity Gun", &g_gravGun, "What you shoot loses its gravity and floats up for a while, then falls.",
-                [] { if (g_gravGun) g_freezeGun = false; })
+                "to let it go.", [] { if (g_freezeGun) g_gravGun = g_liftGun = false; })
+        .toggle("Gravity Gun", &g_liftGun, "On foot with the menu closed: LT grabs what you look at and carries it, RT launches it. "
+                "Let go of LT to drop it.", [] { if (g_liftGun) { g_freezeGun = g_gravGun = false; if (g_ragGun) { g_ragGun = false; unspareAll(); } } })
+        .toggle("Float Gun", &g_gravGun, "What you shoot loses its gravity and floats up for a while, then falls.",
+                [] { if (g_gravGun) g_freezeGun = g_liftGun = false; })
         .link("Freeze & Gravity Gun Settings", gunsM, "Unfreeze everything, the float's lift and time.")
         .toggle("Super Punch", &g_punch, "Punches and melee hits send peds and vehicles flying. Shots don't count.")
         .link("Super Punch Settings", punchM, "How far they fly, and a shockwave around each hit.")
@@ -2502,7 +2681,7 @@ int buildMenu() {
                 "Never your own.").noSave()
         .link("Chain Explosions Settings", chainM, "How close a vehicle must be to catch, and how quickly.")
         .toggle("Zombie Mode", &g_zombies, "Some peds around you start fist-fighting the others (and you, if "
-                "Includes You is on).", [] { if (!g_zombies) stopZombies(); }).noSave()
+                "Includes You is on).", [] { zombieRow(); }).noSave()
         .link("Zombie Mode Settings", zombieM, "How many turn, how far, and whether they come for you.")
         .action("Dash", "A short dash forward where you look or your vehicle faces, stopping before walls. Bind it "
                 "in Settings > Key Bindings.", [] { dash(); })
@@ -2511,7 +2690,7 @@ int buildMenu() {
         .link("Ignition Touch Settings", igniteM, "How close is a touch, how long the flames show, and keeping you "
               "from burning.")
         .toggle("Ragdoll Gun", &g_ragGun, "Peds you shoot fall over instead of dying.",
-                [] { if (g_ragGun) g_freezeGun = g_gravGun = false; else unspareAll(); })
+                [] { if (g_ragGun) g_freezeGun = g_gravGun = g_liftGun = false; else unspareAll(); })
         .link("Ragdoll Gun Settings", ragM, "How hard they're knocked, and keeping them alive.")
         .toggle("Money Gun", &g_moneyGun, "Every shot you fire drops cash where it lands, to pick up.")
         .link("Money Gun Settings", moneyM, "Which cash, how much a shot, how much stays.")
@@ -2584,13 +2763,7 @@ int buildMenu() {
     rainRows(pr, g_pedRain, "peds");
     pr.action("Remove Rained Peds", "Deletes every ped that fell.", [] { clearRain(g_pedRain); });
     ui::get(meteorM)
-        .toggle("Meteor Shower", &g_meteor, "Explosions hit random spots around you, never inside the safe radius.").noSave()
-        .real("Radius", &g_metRadius, 10.f, 200.f, 5.f, "%.0f m", "How far around you they hit.")
-        .real("Safe Radius", &g_metSafe, 0.f, 50.f, 1.f, "%.0f m", "Nothing hits closer to you than this.")
-        .real("Rate", &g_metRate, 0.2f, 10.f, 0.1f, "%.1f / s", "How many hit each second.")
-        .real("Size", &g_metSize, 0.2f, 5.f, 0.1f, "%.1f", "How big each explosion is.")
-        .integer("Explosion Type", &g_metType, 0, 80, 1, "%d", "The game's explosion type (the same numbers as the "
-                 "Explosive rounds').");
+        .toggle("Meteor Shower", &g_meteor, "Burning rocks fall out of the sky around you and explode.").noSave();
     ui::get(ejectM)
         .action("Ejector Seat", "Out of your vehicle and straight up.", [] { eject(); })
         .real("Launch Speed", &g_ejectSpeed, 10.f, 100.f, 5.f, "%.0f m/s", "How fast you go up (35 m/s: about 60 m).")
@@ -2600,15 +2773,16 @@ int buildMenu() {
         .toggle("Tornado", &g_tornado, "A tornado forms 40 m ahead of you (where the camera looks).").noSave()
         .action("Put It Where I Look", "Moves the tornado to the spot you look at (starts one if it's off).",
                 [] { tornadoHere(); })
-        .list("Movement", &g_tMove, names(kTornadoMoves), "Wanders: roams near you. Follows You: chases you (never "
-              "catches you). Stays Put: doesn't move.")
+        .list("Movement", &g_tMove, names(kTornadoMoves), "Wanders: roams near you. Follows You: chases you. "
+              "Stays Put: doesn't move.")
+        .toggle("Takes You Too", &g_tYou, "It lifts you or your car and throws you out at the top. The landing doesn't hurt you.")
         .real("Radius", &g_tRadius, 5.f, 60.f, 1.f, "%.0f m", "How wide the funnel is at the bottom of its reach.")
         .real("Height", &g_tHeight, 10.f, 150.f, 5.f, "%.0f m", "How high things are carried before they're thrown out.")
         .real("Spin", &g_tSpin, 5.f, 80.f, 1.f, "%.0f m/s", "How fast things go around it.")
         .real("Lift", &g_tLift, 2.f, 40.f, 1.f, "%.0f m/s", "How fast things rise inside it.")
         .real("Speed", &g_tSpeed, 0.f, 30.f, 1.f, "%.0f m/s", "How fast the tornado itself moves.")
         .real("Wander Range", &g_tRange, 10.f, 200.f, 5.f, "%.0f m", "How far from you it wanders.")
-        .list("Affects", &g_tAffect, names(kAffectNames), "What it catches. You, your vehicle and your bodyguards never.")
+        .list("Affects", &g_tAffect, names(kAffectNames), "What it catches. Never your bodyguards, and you only with Takes You Too.")
         .list("Look", &g_tLook, names(kLooks), "Game Effects: the game's own dust and smoke. Screen Drawing: shapes "
               "drawn on screen. Nothing: invisible.");
     ui::get(holeM)
@@ -2658,7 +2832,7 @@ int buildMenu() {
         .toggle("Fireproof You", &g_igFireproof, "You're put out at once if their fire spreads to you.");
     ui::get(ragM)
         .toggle("Ragdoll Gun", &g_ragGun, "Peds you shoot fall over instead of dying.",
-                [] { if (g_ragGun) g_freezeGun = g_gravGun = false; else unspareAll(); })
+                [] { if (g_ragGun) g_freezeGun = g_gravGun = g_liftGun = false; else unspareAll(); })
         .real("Knock Speed", &g_ragSpeed, 0.f, 40.f, 1.f, "%.0f m/s", "How hard they're knocked away once they fall (0: "
               "they just drop).")
         .real("Down Time", &g_ragDown, 0.5f, 30.f, 0.5f, "%.1f s", "How long they lie there before getting up.")
@@ -2700,7 +2874,7 @@ int buildMenu() {
               "little different).");
     ui::get(zombieM)
         .toggle("Zombie Mode", &g_zombies, "Some of the peds around you turn and attack the others with their fists.",
-                [] { if (!g_zombies) stopZombies(); }).noSave()
+                [] { zombieRow(); }).noSave()
         .integer("Infected Share", &g_zShare, 10, 100, 10, "%d%%", "How many peds around you turn violent; the rest "
                  "are their targets. At 100% they all come for you (with Includes You).")
         .toggle("Includes You", &g_zYou, "They come for you too, when you're the closest.")
@@ -2708,10 +2882,12 @@ int buildMenu() {
         .action("Start Over", "Lets everyone go, then turns peds again (a new split).", [] { stopZombies(); });
     ui::get(gunsM)
         .toggle("Freeze Gun", &g_freezeGun, "What you shoot stops where it is. Shoot it again to let it go.",
-                [] { if (g_freezeGun) g_gravGun = false; })
+                [] { if (g_freezeGun) g_gravGun = g_liftGun = false; })
         .action("Unfreeze All", "Lets go of everything the Freeze Gun stopped.", [] { unfreezeAll(); })
-        .toggle("Gravity Gun", &g_gravGun, "What you shoot floats up for a while, then falls.",
-                [] { if (g_gravGun) g_freezeGun = false; })
+        .toggle("Gravity Gun", &g_liftGun, "Hold LT to grab and carry what you look at, press RT to launch it, let go of LT to drop it. "
+                "Right and left mouse button do the same.", [] { if (g_liftGun) { g_freezeGun = g_gravGun = false; if (g_ragGun) { g_ragGun = false; unspareAll(); } } })
+        .toggle("Float Gun", &g_gravGun, "What you shoot floats up for a while, then falls.",
+                [] { if (g_gravGun) g_freezeGun = g_liftGun = false; })
         .real("Lift", &g_ggLift, 1.f, 20.f, 0.5f, "%.1f m/s", "How fast it rises at first (then it drifts up slowly).")
         .real("Float Time", &g_ggTime, 1.f, 30.f, 1.f, "%.0f s", "How long it floats before it falls. Shoot it again to "
               "keep it up longer.")
@@ -2719,4 +2895,16 @@ int buildMenu() {
     return id;
 }
 
+bool* nocatTornado() { return &g_tornado; }
+bool nocatTornadoAt(Vector3* foot, float* height) {
+    if (!g_tornado || !g_tPlaced) return false;
+    *foot = g_tc;
+    *height = g_tHeight;
+    return true;
+}
+bool nocatFrozen(const Entity& e) { return std::find(g_frozen.begin(), g_frozen.end(), e) != g_frozen.end(); }
+
 }  // namespace sandbox
+
+
+namespace sandbox { bool nocatZombies() { return g_zombies; } }  // ported_zworld.cpp

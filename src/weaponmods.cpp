@@ -9,6 +9,7 @@
 // phone case on. Each step is logged ("wmods:"); `lab wtree` lists the parts of the gun in your hands, `lab wpart PART
 // [SLOT]` fits one, so one attachment is tested before anything else is built on it.
 #include "kerosene.h"
+#include "gun_base.h"
 
 #include <array>
 #include <cstring>
@@ -19,19 +20,40 @@
 #include "weapon_mods_catalog.inc"
 #include "weapon_info_catalog.inc"
 
+namespace weapons { bool fallsWhenPutAway(uint32_t weapon); }
 namespace wmods {
 using namespace inv;
 std::function<bool(uint32_t, const uint64_t*, uint32_t)> simFit;
 namespace {
 constexpr uint32_t kLockerSlots[] = {0x7A78C04Du, 0xB0D77466u, 0x1D2757A5u};  // where the weapon locker keeps guns
 bool lockerSlot(uint32_t s) { return s == kLockerSlots[0] || s == kLockerSlots[1] || s == kLockerSlots[2]; }
+constexpr uint32_t kWeaponLocker = 0x7A2BBA25u, kWardrobeItem = 0x350BCC77u;
 // Every copy of `item` under `from` (not inside another copy): each Give Weapon adds one, so there can be many.
 struct Copy { uint64_t g[2]; uint32_t slot; bool worn; };
 int g_forceCopy = -1;  // readGun reads this copy (an index of gunCopies) when set: a fitting done on every carried copy
 int gunCopies(int inv, const uint64_t from[2], uint32_t item, Copy* out, int max) {
     struct Node { uint64_t g[2]; int depth; };
-    std::vector<Node> stack{{{from[0], from[1]}, 0}};
+    std::vector<Node> stack, lockers;
     int n = 0, visited = 0;
+    PartRec top;
+    if (recOf(inv, from, &top)) {
+        for (uint32_t i = 0; i < top.kids() && i < 512; ++i) {
+            PartRec c;
+            if (!childOf(inv, from, i, &c)) continue;
+            ++visited;
+            if (c.item() == item) {
+                if (n < max) memcpy(out[n].g, c.b, 16), out[n].slot = c.slot(), out[n].worn = c.b[0x28] != 0;
+                ++n;
+                continue;
+            }
+            if (c.item() == kWardrobeItem || !c.kids()) continue;
+            Node k;
+            memcpy(k.g, c.b, 16);
+            k.depth = 1;
+            (c.item() == kWeaponLocker ? lockers : stack).push_back(k);
+        }
+        for (const Node& l : lockers) stack.push_back(l);  // the last one in is looked into first
+    }
     while (!stack.empty() && visited < 30000) {
         const Node nd = stack.back();
         stack.pop_back();
@@ -46,6 +68,7 @@ int gunCopies(int inv, const uint64_t from[2], uint32_t item, Copy* out, int max
                 ++n;
                 continue;
             }
+            if (c.item() == kWardrobeItem) continue;
             if (c.kids() && nd.depth < 6) {
                 Node k;
                 memcpy(k.g, c.b, 16);
@@ -55,6 +78,26 @@ int gunCopies(int inv, const uint64_t from[2], uint32_t item, Copy* out, int max
         }
     }
     return n;
+}
+// Which of the copies is in your hands: the game says so by GUID, its inventory doesn't always (#608). -1: none of them, now or last time.
+std::map<uint32_t, std::pair<uint64_t, uint64_t>> g_handHad;  // the last one seen in your hands: it's away for a moment in every redraw
+int handCopy(const Ped& p, uint32_t weapon, const Copy* copies, int n) {
+    const auto at = [&](uint64_t a, uint64_t b) {
+        for (int i = 0; i < n; ++i)
+            if ((a | b) && copies[i].g[0] == a && copies[i].g[1] == b) return i;
+        return -1;
+    };
+    alignas(16) uint64_t g[4] = {};
+    constexpr uint64_t kGuidAtPoint = 0xA71ADD9A96D61DDEull;  // GET_PED_WEAPON_GUID_AT_ATTACH_POINT(ped, GUID*, attach point, bool): 0 the hand
+    if (game::nativeOk(kGuidAtPoint) && (vh::invoke<BOOL>(kGuidAtPoint, p, g, 0, FALSE) & 0xFF)) {
+        const int i = at(g[0], g[1]);
+        if (i >= 0) {
+            g_handHad[weapon] = {g[0], g[1]};
+            return i;
+        }
+    }
+    const auto had = g_handHad.find(weapon);
+    return had == g_handHad.end() ? -1 : at(had->second.first, had->second.second);
 }
 }  // namespace
 
@@ -93,7 +136,7 @@ bool readGun(const Ped& p, uint32_t weapon, Gun* g, std::string* why) {
         if (why) *why = "gun";
         return false;
     }
-    int pick = -1;
+    int pick = g_forceCopy >= 0 || n < 2 ? -1 : handCopy(p, weapon, copies, n < 64 ? n : 64);
     for (int i = 0; i < n && i < 64 && pick < 0; ++i)
         if (lockerSlot(copies[i].slot) && copies[i].worn) pick = i;
     for (int i = 0; i < n && i < 64 && pick < 0; ++i)
@@ -199,6 +242,15 @@ const Part* standardBase(const Gun& g) {
     return nullptr;
 }
 const Part* basePart(const Gun& g) { return basePartIn(g, baseSlotOf(g.weapon)); }
+// The unique variant the gun wears instead of its standard base part (0: none), which hides every part (gun_base.h).
+uint32_t wornVariant(const Gun& g) {
+    const Part* s = standardBase(g);
+    if (!s) return 0;
+    std::vector<gunbase::Base> held;
+    for (const Part& p : g.parts)
+        if (p.depth == 0 && p.slot == s->slot) held.push_back({p.item, p.fitted, weapons::isVariant(g.weapon, p.item)});
+    return gunbase::wornVariant(s->item, held);
+}
 // Where a part counts: the gun's own slot on the gun, any other slot on the base part in use (not a part left on an
 // unfitted base part or straight under the gun: those are kept by the game but not seen).
 // (in game, 16 Dec: a gun's own slot can hold several parts, each with slots of its own: a fresh KZ-59 has three there,
@@ -403,6 +455,7 @@ void redraw(const Ped& p, uint32_t weapon) {
     Hash cur = 0;
     vh::invoke<uint64_t>(0x465FE2ABC5781BB4ull, p, &cur, 0, FALSE);  // GET_CURRENT_PED_WEAPON
     if (uint32_t(cur) != weapon) return;
+    if (weapons::fallsWhenPutAway(weapon)) return;  // it would fall on the ground, and it shows a new part in the hand by itself (#608)
     WEAPON::SET_CURRENT_PED_WEAPON(p, 0x5595784Fu, TRUE, 0, FALSE, FALSE, 0);  // Unarmed
     WAIT(0);
     WAIT(0);
@@ -731,7 +784,7 @@ int currentChoice(const WmSlot& s, const Choices& c) {
 }
 
 // Worker fiber: one slot set to `hash` (0: what it holds taken off), the parts it needs fitted first. "" done.
-std::string setSlot(uint32_t weapon, const WmSlot& s, uint32_t hash, std::string* note) {
+std::string setSlotOn(uint32_t weapon, const WmSlot& s, uint32_t hash, std::string* note) {
     const Ped me = game::me();
     const WmWeapon* g = findGun(weapon);
     Gun gun;
@@ -766,6 +819,22 @@ std::string setSlot(uint32_t weapon, const WmSlot& s, uint32_t hash, std::string
     }
     return fit(me, weapon, hash, s.slot);
 }
+// The same, and with a part on, the gun's standard base part back on when it wears a unique variant (*cameOff), which has
+// no slots and hides the part (0.15.0, #413). The variant stays yours: Unique Variants puts it on again.
+std::string setSlot(uint32_t weapon, const WmSlot& s, uint32_t hash, std::string* note, uint32_t* cameOff = nullptr) {
+    const std::string r = setSlotOn(weapon, s, hash, note);
+    if (!hash || !r.empty()) return r;
+    Gun gun;
+    if (!readGun(game::me(), weapon, &gun)) return r;
+    const uint32_t v = wornVariant(gun);
+    if (!v) return r;
+    const Part* base = standardBase(gun);
+    const std::string b = fit(game::me(), weapon, base->item, base->slot);
+    util::log("wmods: %08X wore the unique variant %08X, which hides its parts: the standard base part %08X %s", weapon, v,
+              base->item, b.empty() ? "is on again" : "didn't go on");
+    if (b.empty() && cameOff) *cameOff = v;
+    return b;
+}
 std::string stopText(const std::string& r) {
     if (r == "inventory") return i18n::tr("only Jason and Lucia keep weapon parts");
     if (r == "gun") return i18n::tr("you don't own that weapon");
@@ -778,12 +847,14 @@ void applyJob(uint32_t weapon, int slotIndex, uint32_t hash, std::string shown) 
     jobs::post(util::fmt("Fitting %s", shown.c_str()).c_str(), [weapon, slotIndex, hash, shown] {
         std::string note;
         std::string r = "gun";
+        uint32_t cameOff = 0;
         onEveryCarriedCopy(weapon, [&] {
-            const std::string one = setSlot(weapon, kWmSlots[slotIndex], hash, &note);
+            const std::string one = setSlot(weapon, kWmSlots[slotIndex], hash, &note, &cameOff);
             if (one.empty() || r == "gun") r = one;  // done if it went on any copy
         });
         if (r.empty()) redraw(game::me(), weapon);
-        if (r.empty() && !note.empty()) util::notify(i18n::tr("%s (and %s, which it needs)").c_str(), shown.c_str(), note.c_str());
+        if (r.empty() && cameOff) util::notify("%s: the unique look came off, it hides parts (Unique Variants puts it back)", shown.c_str());
+        else if (r.empty() && !note.empty()) util::notify(i18n::tr("%s (and %s, which it needs)").c_str(), shown.c_str(), note.c_str());
         else if (r.empty()) util::notify("%s", shown.c_str());
         else util::notify("%s: %s", shown.c_str(), stopText(r).c_str());
         ui::refresh();
@@ -1039,7 +1110,11 @@ void buildGun(ui::Menu& m) {
             const uint32_t w = g_weapon;
             m.action("Give It to Me", "Into your hands, as Give Weapons gives it; then its parts can be fitted.", [w] {
                 weapons::giveMe(w);
-                jobs::post("Reading the weapon", [] { ui::refresh(); });
+                jobs::post("Reading the weapon", [w] {
+                    Gun got;
+                    for (int i = 0; i < 10 && !readGun(game::me(), w, &got); ++i) WAIT(50);  // it takes a moment to be in your inventory
+                    ui::refresh();
+                });
             });
         }
     } else {
@@ -1182,6 +1257,7 @@ bool readKit(const Ped& p, uint32_t weapon, Kit* out) {
     Gun gun;
     if (!g || !readGun(p, weapon, &gun)) return false;
     if (const Part* b = basePart(gun)) out->base = b->item;
+    if (const uint32_t v = wornVariant(gun)) out->base = v;  // 0.15.0 (#413): the one it wears
     for (uint16_t i = 0; i < g->count; ++i) {
         const WmSlot& s = kWmSlots[g->first + i];
         uint32_t on = 0;
@@ -1228,7 +1304,10 @@ std::string kitText(const Kit& k) {
     return t.empty() ? i18n::tr("stock") : t;
 }
 // Worker fiber: the base part first (a unique variant, or the standard one back: in the gun's own slot), then every slot.
-int applyKit(const Ped& p, const Kit& k, int* failedOut) {
+// 0.14.2 (#345): the gun is read once, and again only after a part went on or off (a fit can change what the other
+// slots hold); it read the whole gun again for every slot, 10 to 15 times a weapon, without a WAIT between them, and a
+// loadout ran 2 s in one frame. A WAIT follows every read and every fit, so no stretch of it holds the frame.
+static int applyKitOn(const Ped& p, const Kit& k, int* failedOut) {
     const WmWeapon* g = findGun(k.weapon);
     int changed = 0, failed = 0;
     if (!g) return 0;
@@ -1237,26 +1316,59 @@ int applyKit(const Ped& p, const Kit& k, int* failedOut) {
         if (failedOut) *failedOut = 1;
         return 0;
     }
+    WAIT(0);
+    bool stale = false;  // a part went on or off since the gun was read
     const Part* b = basePart(gun);
-    if (k.base && g->baseSlot && (!b || b->item != k.base)) {
+    // 0.15.0 (#413): against the base part it wears; a unique variant goes on last, since a part brings the standard one back.
+    const uint32_t variant = weapons::isVariant(k.weapon, k.base) ? k.base : 0;
+    const uint32_t wears = wornVariant(gun) ? wornVariant(gun) : b ? b->item : 0;
+    if (!variant && k.base && g->baseSlot && wears != k.base) {
         const std::string r = fit(p, k.weapon, k.base, g->baseSlot);
         (r.empty() ? changed : failed) += 1;
+        stale = true;
+        WAIT(0);
     }
     for (const auto& [slot, part] : k.slots)
         for (uint16_t i = 0; i < g->count; ++i) {
             const int si = g->first + i;
             if (kWmSlots[si].slot != slot) continue;
-            bool same = false;
-            if (readGun(p, k.weapon, &gun)) {
-                uint32_t on = 0;
-                for (const Part& pt : gun.parts)
-                    if (pt.slot == slot && pt.fitted && inUse(gun, pt)) on = pt.item;
-                same = on == part;
+            if (stale) {
+                const bool read = readGun(p, k.weapon, &gun);
+                WAIT(0);
+                if (!read) {  // gone meanwhile: what's left can't be checked
+                    ++failed;
+                    break;
+                }
+                stale = false;
             }
-            if (same) break;
+            uint32_t on = 0;
+            for (const Part& pt : gun.parts)
+                if (pt.slot == slot && pt.fitted && inUse(gun, pt)) on = pt.item;
+            if (on == part) break;
             (setSlot(k.weapon, kWmSlots[si], part, nullptr).empty() ? changed : failed) += 1;
+            stale = true;
+            WAIT(0);
             break;
         }
+    if (variant && g->baseSlot && readGun(p, k.weapon, &gun) && wornVariant(gun) != variant) {
+        const std::string r = fit(p, k.weapon, variant, g->baseSlot);
+        (r.empty() ? changed : failed) += 1;
+        WAIT(0);
+    }
+    if (failedOut) *failedOut = failed;
+    return changed;
+}
+// 0.15.0 (#413): on every carried copy, as Customize Weapons fits a part. Each give adds a copy (a loadout gives its guns),
+// and the one in your hands can be any of them: in game, a KZ-59 had three, the first got the parts and another was held.
+// The counts are one gun's, the most any copy needed.
+int applyKit(const Ped& p, const Kit& k, int* failedOut) {
+    int changed = 0, failed = 0;
+    onEveryCarriedCopy(k.weapon, [&] {
+        int no = 0;
+        changed = std::max(changed, applyKitOn(p, k, &no));
+        failed = std::max(failed, no);
+    });
+    util::log("wmods: setup on %08X: %zu carried copies, %d changed, %d not taken", k.weapon, carriedCopies(p, k.weapon).size(), changed, failed);
     if (failedOut) *failedOut = failed;
     return changed;
 }

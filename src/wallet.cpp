@@ -202,6 +202,16 @@ bool peek(uint64_t p, void* out, size_t n) {
     return true;
 }
 
+// Another mod may have hooked the item lookup: a jmp to its own code over the first 5 bytes, the rest as the game has it. The game's own callers go through it too.
+bool lookupHooked(const Sig& s, const uint8_t (&now)[12]) {
+    if (s.rva != kItemLookupRva || now[0] != 0xE9 || memcmp(now + 5, s.b + 5, sizeof(now) - 5) != 0) return false;
+    int32_t rel = 0;
+    memcpy(&rel, now + 1, 4);
+    const uint64_t to = g_base + s.rva + 5 + static_cast<int64_t>(rel);
+    MEMORY_BASIC_INFORMATION mi;
+    return VirtualQuery(reinterpret_cast<void*>(to), &mi, sizeof(mi)) && mi.State == MEM_COMMIT && (mi.Protect & 0xF0) && !(mi.Protect & PAGE_GUARD);
+}
+
 // Is this the build the addresses are for, and does every function start with the bytes recorded for it?
 bool check() {
     if (g_state) return g_state > 0;
@@ -213,13 +223,15 @@ bool check() {
         g_why = "the game image can't be read";
         return false;
     }
-    if (stamp != KEROSENE_GAME_BUILD || size != kImageSize) {
+    if (stamp != KEROSENE_GAME_BUILD || size < kImageSize) {
         g_why = util::fmt("needs game build 1.0.2.1 (this one is %08X)", stamp);
         return false;
     }
     for (const Sig& s : kSigs) {
         uint8_t now[12] = {};
-        if (!peek(g_base + s.rva, now, 12) || memcmp(now, s.b, 12) != 0) {
+        const bool got = peek(g_base + s.rva, now, 12);
+        if (got && lookupHooked(s, now)) { util::log("wallet: the item lookup is hooked by another mod: used through it"); continue; }
+        if (!got || memcmp(now, s.b, 12) != 0) {
             g_why = util::fmt("the game's code at %08X isn't the expected one", s.rva);
             util::log("wallet: locked: the bytes at RVA %08X don't match", s.rva);
             return false;
@@ -928,6 +940,10 @@ bool addSigsOk() {
     if (!g_base || getGameVersion() != KEROSENE_GAME_BUILD) return false;
     for (const Sig& s : kAddSigs)
         if (memcmp(reinterpret_cast<const void*>(g_base + s.rva), s.b, sizeof(s.b)) != 0) {
+            const uint8_t* const b = reinterpret_cast<const uint8_t*>(g_base + s.rva);
+            const bool jump = b[0] == 0xE9 || (b[0] == 0xFF && b[1] == 0x25) || (b[0] == 0x48 && b[1] == 0xB8 && b[10] == 0xFF && b[11] == 0xE0);
+            util::log("wallet: RVA %08X reads %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", s.rva, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]);
+            if (jump && (s.rva == uint32_t(kAddLock) || s.rva == uint32_t(kAddUnlock))) continue;
             util::log("wallet: addItemAt off: the bytes at RVA %08X don't match", s.rva);
             return false;
         }
@@ -986,6 +1002,73 @@ int addItemAt(const Ped& who, uint32_t item, const uint64_t parent[2], uint32_t 
     return r;
 }
 
+// ---- removeItemAt (Kerosene #446): a record out by its GUID ----
+// game+114A4C0(inventory, uint32* change id, GUID*, amount, reason): looks the record up and commits the change, as the
+// game's own swap does (game+1794D60, with this reason). The GUID is the engine's: game+10FF7B0 makes one of a script's.
+namespace {
+constexpr uint64_t kOutRva = 0x0114A4C0, kGuidOf = 0x010FF7B0;
+constexpr uint32_t kOutReason = 0x518E5C1Cu;
+const Sig kOutSigs[] = {
+    {uint32_t(kOutRva), {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x89, 0xCF}},
+    {uint32_t(kGuidOf), {0x44, 0x8B, 0x01, 0x48, 0x89, 0xD0, 0x8B, 0x51, 0x04, 0x44, 0x8B, 0x49}},
+};
+bool outSigsOk() {
+    static int s_ok = 0;
+    if (s_ok) return s_ok > 0;
+    s_ok = -1;
+    if (!addSigsOk()) return false;
+    for (const Sig& s : kOutSigs) {
+        uint8_t now[12] = {};
+        if (!peek(g_base + s.rva, now, 12) || memcmp(now, s.b, 12) != 0) {
+            util::log("wallet: removeItemAt off: the bytes at RVA %08X don't match", s.rva);
+            return false;
+        }
+    }
+    s_ok = 1;
+    return true;
+}
+int outLocked(int invId, const uint64_t guid[2]) {
+    int r = -1;
+    NC_TRY {
+        void* const manager = *reinterpret_cast<void* const*>(g_base + kAddManager);
+        void* const inventory = manager ? reinterpret_cast<void* (*)(void*, int)>(g_base + kAddFind)(manager, invId) : nullptr;
+        if (inventory) {
+            alignas(16) uint64_t of[2] = {guid[0], guid[1]}, engine[2] = {};
+            reinterpret_cast<void (*)(const void*, void*)>(g_base + kGuidOf)(of, engine);
+            reinterpret_cast<void (*)()>(g_base + kAddThread)();
+            const uint32_t none = *reinterpret_cast<const uint32_t*>(g_base + kNoTransactionRva);
+            uint32_t id = none;
+            reinterpret_cast<void (*)(void*, uint32_t*, const void*, int64_t, uint32_t)>(g_base + kOutRva)(inventory, &id, engine, 1, kOutReason);
+            r = id == none ? 1 : 0;
+        }
+    } NC_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
+        return 4;
+    }
+    return r;
+}
+int guardedOut(int invId, const uint64_t guid[2]) {
+    NC_TRY {
+        void* const mutex = reinterpret_cast<void*>(g_base + kAddMutex);
+        reinterpret_cast<void (*)(void*)>(g_base + kAddLock)(mutex);
+        const int r = outLocked(invId, guid);  // the lock is let go whatever happened
+        reinterpret_cast<void (*)(void*)>(g_base + kAddUnlock)(mutex);
+        return r;
+    } NC_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
+        return 4;
+    }
+}
+}  // namespace
+int removeItemAt(const Ped& who, uint32_t item, const uint64_t guid[2]) {
+    if (g_faulted || !check() || !outSigsOk()) return -1;
+    const int inv = INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(who);
+    if (inv == 0 || inv == -1 || !(guid[0] | guid[1])) return -1;
+    const int r = guardedOut(inv, guid);
+    util::log("wallet: removeItemAt %08X %016llX%016llX: %s", item, (unsigned long long)guid[0], (unsigned long long)guid[1],
+              r == 0 ? "queued" : r == 1 ? "refused" : r == 4 ? "fault" : "unavailable");
+    return r;
+}
+
+#include "../nocat/wallettake.inl"
 #else  // the simulator, and builds that aren't MSVC: nothing to call
 bool supported(std::string* why) {
     if (why) *why = "needs the MSVC build on Windows";
@@ -1005,6 +1088,7 @@ Result topUpBank(int64_t, int64_t*, int64_t*) { return Result::Unsupported; }
 int addItems(const Ped&, const uint32_t*, int, int*, int*) { return -3; }
 int addItemTo(const Ped&, uint32_t, const uint64_t*, uint32_t, int* offered) { if (offered) *offered = 0; return -3; }
 int addItemAt(const Ped&, uint32_t, const uint64_t*, uint32_t, int) { return -3; }
+int removeItemAt(const Ped&, uint32_t, const uint64_t*) { return -3; }
 int slotOwners(const Ped&, uint32_t, uint32_t, SlotOwner*, int) { return -1; }
 #endif
 

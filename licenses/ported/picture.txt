@@ -1,0 +1,32 @@
+Picture: No Bloom, No Lens Flare, No Motion Blur, No Depth of Field, No Kill Flash, and the page's older rows held in every frame.
+
+Our own code (ported_picture.cpp). No code from anyone else in this file. What we looked up, with thanks:
+
+VISE, letilav0, https://github.com/letilav0/VISE, 3e3b716a4008fd3e95236951cb3be12774dd169e (MIT): that the game works out all picture values anew each frame
+and that a value written right after that step holds (core/include/vise/timecycle_vars.hpp), and where the game's table of names is (core/src/timecycle.cpp).
+
+MIT License
+
+Copyright (c) 2026 letilav0
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The values for dark edges, tint, grain, lens and heat haze are vice-patch's (Fernando F., 6cf791c, MIT): its licence is in credits_power.txt.
+The names of the game's depth of field, motion blur, bloom and lens flare values are the game's own data. They were read about in the notes of
+viper-community/viper (GPL-3.0, no code or text taken) and jaylikesbunda/GTA6-Asset-Info, and each was checked in the game's own table.

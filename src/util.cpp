@@ -19,11 +19,21 @@ bool isWarning(const char* english);
 std::string fmt(const char* f, ...) {
     char buf[1024];
     const std::string translated = i18n::tr(f ? f : "");
-    va_list ap;
+    va_list ap, again;
     va_start(ap, f);
-    vsnprintf(buf, sizeof(buf), translated.c_str(), ap);
+    va_copy(again, ap);
+    const int n = vsnprintf(buf, sizeof(buf), translated.c_str(), ap);
     va_end(ap);
-    return buf;
+    std::string out;
+    if (n >= int(sizeof(buf))) {
+        out.resize(size_t(n) + 1);
+        vsnprintf(&out[0], out.size(), translated.c_str(), again);
+        out.resize(size_t(n));
+    } else {
+        out = buf;
+    }
+    va_end(again);
+    return out;
 }
 
 void log(const char* f, ...) {
@@ -37,7 +47,7 @@ void log(const char* f, ...) {
 
 void notify(const char* f, ...) {
     char buf[512];
-    const std::string translated = i18n::tr(f ? f : "");
+    const std::string translated = ui::padWords(i18n::tr(f ? f : ""));
     va_list ap;
     va_start(ap, f);
     vsnprintf(buf, sizeof(buf), translated.c_str(), ap);
@@ -52,7 +62,7 @@ void notify(const char* f, ...) {
 void toast(const char* f, ...) {
     if (ui::settings.cleanMode) return;
     char buf[512];
-    const std::string translated = i18n::tr(f ? f : "");
+    const std::string translated = ui::padWords(i18n::tr(f ? f : ""));
     va_list ap;
     va_start(ap, f);
     vsnprintf(buf, sizeof(buf), translated.c_str(), ap);
@@ -513,6 +523,7 @@ void Ini::seti(const std::string& k, int v) { set(k, fmt("%d", v)); }
 
 }  // namespace util
 
+#include "../ported/ported_allpads.h"
 // ---- pads -------------------------------------------------------------------------------------
 // Every pad, merged (buttons OR-ed, so a pad seen two ways is still one press):
 //   ViceHook newer than 0.3.2 exports getPadState: XInput (Xbox pads, and whatever Steam Input or DS4Windows shows as
@@ -524,6 +535,7 @@ namespace {
 typedef BOOL(WINAPI* GetPadStateFn)(util::Pad*);
 typedef DWORD(WINAPI* XInputGetStateFn)(DWORD, XINPUT_STATE*);
 int g_padFamily = 0;  // util::padFamily
+nocat::allpads::Twice g_twice;  // a pad shown as an Xbox pad and read by us too: one press
 void mergeStick(SHORT& x, SHORT& y, SHORT nx, SHORT ny) {
     if (std::abs(int(nx)) + std::abs(int(ny)) > std::abs(int(x)) + std::abs(int(y))) x = nx, y = ny;
 }
@@ -540,8 +552,24 @@ bool util::onPluginUnload(void (*handler)()) {
     return true;
 }
 
-bool util::padState(Pad* out) {
-    static_assert(sizeof(Pad) == sizeof(XINPUT_GAMEPAD), "Pad has XINPUT_GAMEPAD's layout");
+void* util::keptMemory(const wchar_t* name, size_t size) {
+#ifndef _WIN32
+    (void)name;
+    return calloc(1, size);  // the simulator
+#else
+    wchar_t full[80];
+    swprintf_s(full, L"nocat.menu.%ls.%lu", name, GetCurrentProcessId());
+    // neither the handle nor the view is ever given back: that is what keeps it for the next copy
+    const HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, DWORD(size), full);
+    return h ? MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, size) : nullptr;
+#endif
+}
+
+namespace {
+// The pads through ViceHook's getPadState when it has one (XInput, and the layer's SDL3 pads), else XInput's own, merged
+// into *out. 0.14.5 (#341): out of padState, for padFollow.
+bool hookOrXInput(util::Pad* out, bool* viaHook) {
+    using util::Pad;
     static GetPadStateFn hook = nullptr;
     static XInputGetStateFn xinput = nullptr;
     static bool tried = false;
@@ -554,6 +582,7 @@ bool util::padState(Pad* out) {
             if (m) xinput = reinterpret_cast<XInputGetStateFn>(GetProcAddress(m, "XInputGetState"));
         }
     }
+    *viaHook = hook != nullptr;
     *out = Pad{};
     bool any = false;
     if (hook) any = hook(out) != FALSE;
@@ -568,11 +597,40 @@ bool util::padState(Pad* out) {
         mergeStick(out->lx, out->ly, g.sThumbLX, g.sThumbLY);
         mergeStick(out->rx, out->ry, g.sThumbRX, g.sThumbRY);
     }
+    return any;
+}
+}  // namespace
+
+bool util::padState(Pad* out) {
+    static_assert(sizeof(Pad) == sizeof(XINPUT_GAMEPAD), "Pad has XINPUT_GAMEPAD's layout");
+    if (!pads::enabled()) {  // settings.ini pad_input=0: no pad is read, by any route
+        *out = Pad{};
+        return false;
+    }
+    bool hook = false;
+    bool any = hookOrXInput(out, &hook);
     const WORD fromHook = out->buttons;
     Pad hid{};
     int hidFamily = -1;
     const bool hidAny = pads::readHid(&hid, &hidFamily);
-    if (hidAny) {
+    if (!any && !hidAny) any = pads::foreignPad(out);
+    const auto bits = [](const Pad& p) { return uint16_t(p.buttons | (p.leftTrigger > 40 ? 0x0400 : 0) | (p.rightTrigger > 40 ? 0x0800 : 0)); };
+    nocat::allpads::Pads both;
+    both.shown = bits(*out), both.own = bits(hid);
+    both.shownThere = any, both.ownThere = hidAny;
+    both.ownFamily = hidFamily >= 0 ? hidFamily : hidAny ? pads::connectedFamily() : -1;
+    both.shownFamily = pads::shownFamily();
+    const nocat::allpads::Took took = g_twice.step(both, GetTickCount64());
+    static int s_family = -1;  // set when it changes
+    if (took.family >= 0 && took.family != s_family) g_padFamily = s_family = took.family;
+    static bool s_same = false;
+    if (g_twice.same() != s_same) {
+        s_same = !s_same;
+        log(s_same ? "pads: the pad we read is also there as an Xbox pad (Steam Input, DS4Windows or the launcher): only that one counts%s" : "pads: two pads: both count%s",
+            s_same && g_twice.swapped() ? ". Its A and B are swapped on the way" : "");
+    }
+    if (hidAny && took.useOwn) {
+        hid.buttons = WORD(took.own & ~0x0C00);
         any = true;
         out->buttons |= hid.buttons;
         out->leftTrigger = std::max(out->leftTrigger, hid.leftTrigger);
@@ -580,10 +638,6 @@ bool util::padState(Pad* out) {
         mergeStick(out->lx, out->ly, hid.lx, hid.ly);
         mergeStick(out->rx, out->ry, hid.rx, hid.ry);
     }
-    // Which labels the menu shows: the style of the pad a button was last pressed on. A press that came through
-    // XInput / SDL from a PlayStation or Switch pad (a remapper, or the layer's SDL) shows that pad's style too.
-    if (hid.buttons && hidFamily >= 0) g_padFamily = hidFamily;
-    else if (fromHook) g_padFamily = pads::connectedFamily();
     // Once per route, the first button seen (Kerosene's log says which way pads reach the menu).
     static bool saidHook = false, saidHid = false;
     if (fromHook && !saidHook) {
@@ -598,4 +652,12 @@ bool util::padState(Pad* out) {
     return any;
 }
 
+// 0.14.5 (#341, its CodeRabbit review): see core.h. No HID reader, no pad style, no log line, nothing for the filter.
+bool util::padFollow(Pad* out) {
+    if (pads::enabled()) return padState(out);
+    bool viaHook = false;
+    return hookOrXInput(out, &viaHook);
+}
+
 int util::padFamily() { return g_padFamily; }
+
