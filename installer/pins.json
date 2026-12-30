@@ -1,0 +1,32 @@
+[
+ {
+  "product": "nocat-menu",
+  "format": 1,
+  "build": 4,
+  "version": "0.4",
+  "game": {
+   "name": "1.0.2.1",
+   "stamp": 1794606036
+  },
+  "tree": "1ea06c31c9c7078e464356190b33d1382567f781abf1109dbe204b0f52a0efa2",
+  "loader": "118992078bb644060fd297623c893e78ab029435e34517ce58f728caa1951933"
+ },
+ {
+  "product": "nocat-menu",
+  "format": 1,
+  "build": 4,
+  "version": "0.4",
+  "game": {
+   "name": "1.0.2.1",
+   "stamp": 1794606036
+  },
+  "tree": "2057b58d4490a927a56094f2ab971b4d10e3d6dffad0adb5a429e16e3ede6078",
+  "loader": "118992078bb644060fd297623c893e78ab029435e34517ce58f728caa1951933",
+  "zip": {
+   "name": "nocat.menu-0.4.zip",
+   "tag": "v0.4",
+   "sha256": "2806750e09e426efdbfd879a8ca3c51b8d11444d104db29bbbe050c7477b2abe",
+   "size": 14283888
+  }
+ }
+]

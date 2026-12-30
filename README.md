@@ -16,6 +16,32 @@ Story mode only.
 
 ## Install
 
+1. Download **Install nocat menu.cmd** from the [latest release](https://github.com/VisaHolder/nocat.menu/releases/latest). GitHub may show the name with dots instead of spaces.
+2. Close the game and your launcher, then double-click the file.
+3. Choose your launcher and press **Install**. If it is not in the list, press **Choose a folder**.
+4. Start the game as always. Hold **RB** (R1) and press **D-pad up**, or press the key the installer names at the end, **F4** in most launchers.
+
+It gets the menu from this page, checks it, and brings ViceHook along. Your mods folder is copied to `nocat backup` first. Your saves are not, so back those up yourself.
+
+- **Update:** run the same file again. Your settings stay. Do this too if a launcher update took the menu out.
+- **Remove:** run it again, choose your launcher and press **Remove**. Your menu settings are kept in `nocat backup`.
+- **Game version:** 1.0.2.1. The installer warns you if it finds another one.
+- **Windows may ask if you really want to open it.** The file isn't signed by a company, so Windows doesn't know who made it. It is a script: you can open it in Notepad and read it first. If you'd rather not run it, or Windows blocks it, use the zip below.
+
+| Launcher | |
+|---|---|
+| Larp More Better 0.8.1 | Tested |
+| VODKA, Tequila | Tested with an earlier version of the menu |
+| Larp More Better 0.9 | May not start with the menu, the installer asks first |
+| Other Larp versions, Vodka Continued, Vodka-RDNA, VIctory, Bogdy's VIctory, ReVIctory, Ocean Drive, Darner, FoxHound, MiniXS | Can be installed, not tried by us |
+| SHADDER, Coroq, Suspect, Kovak | Not supported |
+
+Launchers you installed with [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) are found too.
+
+**Watch out for fakes:** there are many. Get this menu only from github.com/VisaHolder/nocat.menu, and Americas Launcher only from github.com/isaac-btw/AmericasLauncher.
+
+### By hand, with the zip
+
 1. Install [ViceHook](https://github.com/0x000NULL/vicehook/releases).
 2. Download the zip from [Releases](https://github.com/VisaHolder/nocat.menu/releases/latest).
 3. Copy its `mods` folder over the one that has `ViceHook.dll` in it.
