@@ -10,7 +10,11 @@ bool ownModel(uint64_t m) { return m == 0xCF33E8150110E5C8ull || m == 0xFBC06C02
 bool ownHidden(const Entity& e) { for (const Own& o : g_own) if (o.p == e) return o.hid; return false; }
 int ownCount(bool hid) { int n = 0; for (const Own& o : g_own) n += o.hid == hid && game::exists(o.p) && !dead(o.p); return n; }
 bool survival() {
+#if __has_include("ported_survive.cpp")
+    return nocat::ported_survive::on();  // it puts them aside itself
+#else
     return false;
+#endif
 }
 bool ownTime() { return !survival() && zp::on() && zp::within(game::coords(game::me())); }  // behind the black screen on the way in and out too
 void ownHide(Own& o) {

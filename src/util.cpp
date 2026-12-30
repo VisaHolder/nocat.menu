@@ -45,6 +45,7 @@ void log(const char* f, ...) {
     logLine((std::string("[nocat] ") + buf).c_str());
 }
 
+extern bool g_nocatHush;  // Zombie City Survival puts the settings away and back without a word
 void notify(const char* f, ...) {
     char buf[512];
     const std::string translated = ui::padWords(i18n::tr(f ? f : ""));
@@ -53,14 +54,14 @@ void notify(const char* f, ...) {
     vsnprintf(buf, sizeof(buf), translated.c_str(), ap);
     va_end(ap);
     logLine((std::string("[nocat] ") + buf).c_str());
-    if (!ui::settings.cleanMode) {
+    if (!ui::settings.cleanMode && !g_nocatHush) {
         ui::notice(buf, isWarning(f));
         wine::noteToast();
     }
 }
 
 void toast(const char* f, ...) {
-    if (ui::settings.cleanMode) return;
+    if (ui::settings.cleanMode || g_nocatHush) return;
     char buf[512];
     const std::string translated = ui::padWords(i18n::tr(f ? f : ""));
     va_list ap;
@@ -661,3 +662,8 @@ bool util::padFollow(Pad* out) {
 
 int util::padFamily() { return g_padFamily; }
 
+
+namespace util {
+bool g_nocatHush = false;
+bool nocatPending(const std::wstring& path) { return pendingText(path, nullptr); }  // still on its way to the disk
+}  // namespace util

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5 - 29 December 2026
+
+**New on Fun**
+- Zombie City Survival: endless waves in the zombie city. You start with a pistol, earn points for hits and kills, and spend them at shops on the street. Normal, Hard and Nightmare, each with its own best run, from wave 1, 5 or 10. The menu's cheats are off during a run. Your guns, your settings and your place in the world come back after it.
+- Skybase: a lounge high over the bay. The game saves nothing until you leave.
+  - Gun shop: every gun, its versions, kits, parts and finishes, and bundles. Free.
+  - Clothes shop: all clothes that fit you, with masks and matching sets. Rest on a piece to try it on. Free.
+  - Locker: put guns and looks away and take them out again.
+  - Ammo crate: fills all your ammo.
+  - Parachutes on a rack beside an open edge. Back From the Jump takes you back to where you were, and to your car.
+
+**Changed**
+- Zombies no longer talk like people.
+
 ## 0.4 - 29 December 2026
 
 **The look**

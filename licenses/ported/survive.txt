@@ -1,0 +1,3 @@
+Zombie City Survival is our own work: the rounds, the balance, the screens and the words.
+It is built on parts this menu already has: the zombie city (credits_zplace.txt), the zombies' attacks and walks (credits_zattack.txt),
+the weapon records (Kerosene, Gamen0ut) and Saved Loadouts (Kerosene). Nothing of any other game's is in it.

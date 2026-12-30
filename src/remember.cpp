@@ -392,4 +392,42 @@ void tick(double now) {
 
 }  // namespace remember
 
+// nocat: Zombie City Survival. While a run is on, what's remembered stands still: nothing is read from the rows and nothing is written.
+namespace remember {
+namespace { bool g_frozen = false; std::map<std::string, std::string> g_keptValues; }
+bool nocatReady() { return !g_loaded || !g_enabled || (g_snapped && g_restored); }
+void nocatFreeze(bool on) {
+    if (on == g_frozen) return;
+    if (on) {
+        if (!g_loaded) return;
+        if (g_enabled && g_restored) flush(true);
+        g_keptValues = g_values, g_loaded = false, g_frozen = true;
+        return;
+    }
+    g_values = g_keptValues, g_written = g_keptValues, g_loaded = true, g_frozen = false;
+    g_soon = false, g_nextPoll = util::now() + 1.0;
+}
+// Every row with a value, but the copies: whether it's kept between sessions, whether it differs from what it was at the start, and that as a number.
+void nocatEach(const std::function<void(int, ui::Item&, bool, bool, float)>& fn) {
+    noteNewPages();
+    for (int id = 0; id < ui::menuCount(); ++id) {
+        ui::Menu& m = ui::get(id);
+        if (m.copies) continue;
+        std::map<const ui::Item*, float> other;
+        std::set<const ui::Item*> kept;
+        forRows(id, [&](ui::Item& it, const std::string& k) {
+            const auto d = g_defaults.find(k);
+            if (d == g_defaults.end()) return;
+            kept.insert(&it);
+            int vi = 0; float vf = 0; bool vb = false;
+            if (parse(it, d->second, &vi, &vf, &vb)) other[&it] = it.type == ui::Type::Toggle ? float(vb) : it.type == ui::Type::Float ? vf : float(vi);
+        });
+        for (ui::Item& it : m.items) if (it.adjustable()) {
+            const auto o = other.find(&it);
+            fn(id, it, kept.count(&it) != 0, o != other.end(), o != other.end() ? o->second : 0.f);
+        }
+    }
+}
+}  // namespace remember
+
 

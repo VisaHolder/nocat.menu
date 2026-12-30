@@ -15,6 +15,7 @@ void groan(const Ped& p, double now, int kind) {
     if (g_sound.voice.valid() && !(g_sound.voice == p)) quietAgain(g_sound.voice);
     AUDIO::STOP_PED_SPEAKING(p, FALSE);
     AUDIO::PLAY_PAIN(p, kind, 0.f, FALSE, FALSE);
+    AUDIO::STOP_PED_SPEAKING(p, TRUE);  // at once: free for longer it also talks
     g_sound.voice = p, g_sound.voiceOff = now + 3.5;
     ++g_sound.groans;
 }

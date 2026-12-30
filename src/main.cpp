@@ -45,6 +45,8 @@ namespace nocat::ported_zplace { void install(); void tick(double now); }
 namespace nocat::ported_heatfix { void install(); void tick(double now); }
 namespace nocat::ported_allpads { void install(); void tick(double now); }
 namespace nocat::ported_picture { void install(); void tick(double now); }
+namespace nocat::ported_skybase { void install(); void tick(double now); }
+namespace nocat::ported_survive { void install(); void tick(double now); }
 namespace nocat::ported_tidy { void install(); void tick(double now); }
 namespace nocat::ported_mults { void install(); void tick(double now); }
 namespace nocat::ported_qol { void install(); void tick(double now); }
@@ -313,6 +315,8 @@ void buildMenus() {
     nocat::ported_heatfix::install();
     nocat::ported_allpads::install();
     nocat::ported_picture::install();
+    nocat::ported_skybase::install();
+    nocat::ported_survive::install();
     nocat::ported_tidy::install();
     nocat::ported_mults::install();
     nocat::ported_qol::install();
@@ -514,6 +518,8 @@ void uiMain() {
             PERF("ported_heatfix", nocat::ported_heatfix::tick(now));
             PERF("ported_allpads", nocat::ported_allpads::tick(now));
             PERF("ported_picture", nocat::ported_picture::tick(now));
+            PERF("ported_skybase", nocat::ported_skybase::tick(now));
+            PERF("ported_survive", nocat::ported_survive::tick(now));
             PERF("ported_tidy", nocat::ported_tidy::tick(now));
             PERF("ported_mults", nocat::ported_mults::tick(now));
             PERF("ported_qol", nocat::ported_qol::tick(now));

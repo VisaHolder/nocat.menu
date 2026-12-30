@@ -27,6 +27,7 @@
 // (pads::keepCameraPad), so your frozen character no longer walks on the spot. The flight eases in and out. The object
 // browser (Tab / Y): everything you can spawn without leaving Spooner Mode, drawn where the menu sits in its theme.
 #include "kerosene.h"
+namespace nocat::ported_survive { bool on(); bool refuses(const ui::Item& row); bool refusesKey(int hotkey); }  // ported/ported_survive.cpp
 #include "window_chain.h"
 #include "toast_layout.h"
 
@@ -3133,7 +3134,7 @@ int buildMenu() {
 
 void tick(double now, float dt) {
     g_keysOff = ui::textInputActive() || ui::capturingKey();
-    if (ui::keyPressed(ui::hotkey(ui::Hotkey::Spooner)) && !g_keysOff) g_want = !g_want;
+    if (ui::keyPressed(ui::hotkey(ui::Hotkey::Spooner)) && !g_keysOff && !nocat::ported_survive::on()) g_want = !g_want;
 
     // The pages follow the selection while they're open.
     if (ui::isOpen()) {

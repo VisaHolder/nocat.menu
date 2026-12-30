@@ -406,3 +406,25 @@ void setTestMemory(const std::vector<std::pair<const void*, size_t>>& parts) {
 }
 #endif
 }  // namespace ammo
+
+namespace ammo {
+// nocat: Zombie City Survival. Worker fiber (the first time it looks for a few seconds). How many of these weapons have the wanted number now.
+int nocatExact(const std::vector<std::pair<uint32_t, int>>& want) {
+    if (want.empty() || !supported(false)) return 0;
+    g_searchedOnce = true;  // it says nothing: the loading screen is up
+    if (!findPool()) return 0;
+    const uint64_t player = playerEntity();
+    int n = 0;
+    for (const uintptr_t o : g_slots) {
+        Mine m;
+        if (!mine(o, player, &m) || !gun(m.hash)) continue;
+        for (const auto& w : want) if (w.first == m.hash) {
+            const uint32_t total = uint32_t(std::max(0, w.second)), mag = std::min(m.size, total);
+            writeRec(o, m, total == m.total ? m.mag : mag, total);
+            ++n;
+            break;
+        }
+    }
+    return n;
+}
+}  // namespace ammo

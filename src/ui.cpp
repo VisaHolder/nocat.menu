@@ -12,6 +12,7 @@
 // page (Search All), and kept from everything else while open (the game window's key messages too); rows named by where
 // they are (RowRef, each page's chain of links) for Favorites and Search All; / and = as the menu's keys.
 #include "kerosene.h"
+namespace nocat::ported_survive { bool on(); bool refuses(const ui::Item& row); bool refusesKey(int hotkey); }  // ported/ported_survive.cpp
 namespace vsaved { int nocatPreviewShown(); bool nocatShooting(); bool nocatCover(int* car, int* all, float* part); int nocatPhoto(const std::string& name, double now); int nocatPhotoProgress(); std::vector<std::string> nocatFacts(const std::string& name); bool nocatCarView(const std::string& name, float x, float y, float w, float h, float winW, float winH, float opacity); void nocatCarViewHide(); }  // nocat: the garage car picture window
 namespace nocat::carmenu { int root(); }
 #include "tap_rescue.h"
@@ -2572,6 +2573,11 @@ bool padComboPressed(int combo) { return !textInputActive() && !g_capturing && c
 // B) waits until the menu is closed, so it never moves the menu as well.
 bool hotkeyPressed(Hotkey h) {
     if (textInputActive() || g_capturing) return false;
+    if (nocat::ported_survive::on() && nocat::ported_survive::refusesKey(int(h))) {
+        static double s_said = -1e9;
+        if (hotkey(h) && keyPressed(hotkey(h)) && std::fabs(util::now() - s_said) > 1.0) s_said = util::now(), util::notify("Not in Survival");
+        return false;
+    }
     if (h != Hotkey::ReloadPlugins && keyPressed(hotkey(h))) {  // ViceHook runs its own reload key
         // larp-more-better's Ctrl+F12 (its bug bundle) is its own, not an F12 for a hotkey (0.13.1)
         if (!(hotkey(h) == VK_F12 && (keyMods(VK_F12) & kModCtrl) && underLarpMoreBetter())) return true;
@@ -4789,6 +4795,11 @@ void panelVGrad(float x, float y, float w, float h, uint32_t top, uint32_t bot) 
 // ---------------------------------------------------------------------------------------------
 namespace {
 bool gateExperimental(const Item& it) {
+    if (nocat::ported_survive::on() && it.badge != Badge::NA && nocat::ported_survive::refuses(it)) {
+        playSfx(SfxError);
+        util::notify("Not in Survival");
+        return false;
+    }
     if (it.badge == Badge::NA || (it.badge == Badge::Exp && !settings.experimental)) playSfx(SfxError);
     if (it.badge == Badge::NA) {
         util::notify("%s: not available in this game build", it.label.c_str());
@@ -7052,6 +7063,38 @@ void tick(double now, float dt) {
 
 }  // namespace ui
 
+namespace ui {
+float nocatSkyButton(const char* key, bool pad, float x, float cy, float h, float opacity) {  // its width as a share of the screen's; 0: there's no picture of it
+    using namespace board;
+    const hud::Scope scope;
+    const BtnPic* b = btnPic(key, pad);
+    if (!b) return 0.f;
+    const Pen p{x, cy, g_winH / 1080.f};
+    const float tall = h * 1080.f, wide = b->w / b->h * tall;
+    if (opacity > 0.f) p.pic(b->name, 0.f, -tall * 0.5f, wide, tall, opacity);
+    return p.fx(wide);
+}
+}  // namespace ui
+
+namespace ui {
+// nocat: Zombie City Survival. Sizes are shares of the screen's height; x and cy are the middle for a dot, the left edge and the middle for a button.
+void nocatDot(float x, float cy, float r, uint32_t c) {
+    using namespace board;
+    const hud::Scope scope;
+    const Pen p{x, cy, g_winH / 1080.f};
+    p.disc(0.f, 0.f, r * 1080.f, c);
+}
+float nocatButton(const char* key, bool pad, float x, float cy, float h, float opacity) {  // its width as a share of the screen's; 0: there's no picture of it
+    using namespace board;
+    const hud::Scope scope;
+    const BtnPic* b = btnPic(key, pad);
+    if (!b) return 0.f;
+    const Pen p{x, cy, g_winH / 1080.f};
+    const float tall = h * 1080.f, wide = b->w / b->h * tall;
+    if (opacity > 0.f) p.pic(b->name, 0.f, -tall * 0.5f, wide, tall, opacity);
+    return p.fx(wide);
+}
+}  // namespace ui
 
 namespace ui {
 void nocatStar(float x, float cy, float r, uint32_t c) {  // a flat star: its middle, r a share of the screen's height, x of its width

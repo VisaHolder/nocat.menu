@@ -1517,3 +1517,18 @@ bool nocatStore(uint32_t w) {  // straight into the locker at home, as clothes g
 }
 }  // namespace weapons
 
+namespace weapons {
+// nocat: Zombie City Survival. Worker fiber, but nocatKindOf.
+int nocatKindOf(uint32_t w) { return kindOf(w); }  // 0 long gun, 1 handgun, 2 melee, 3 thrown, 4 something else
+bool nocatClear(const Ped& p, int kind) { classify(); return kind >= kLong && kind <= kMelee && clearKind(p, kind, nullptr); }
+bool nocatCarry(const Ped& p, uint32_t w) { classify(); return carryOne(p, w); }
+std::string nocatFitOf(const Ped& p, uint32_t w) { wmods::Kit k; return wmods::customizable(w) && wmods::readKit(p, w, &k) ? wmods::encodeKit(k) : std::string(); }
+int nocatRefit(const Ped& p, const std::string& text) {  // how many parts the game didn't take
+    wmods::Kit k;
+    int no = 0;
+    if (text.empty() || !wmods::decodeKit(text, &k) || !onBody(p, k.weapon)) return 0;
+    if (wmods::applyKit(p, k, &no)) wmods::redraw(p, k.weapon);
+    return no;
+}
+}  // namespace weapons
+

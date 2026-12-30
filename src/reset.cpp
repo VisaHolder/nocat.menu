@@ -65,6 +65,8 @@ namespace nocat::ported_zplace { void off(); }
 namespace nocat::ported_heatfix { void off(); }
 namespace nocat::ported_allpads { void off(); }
 namespace nocat::ported_picture { void off(); }
+namespace nocat::ported_skybase { void off(); }
+namespace nocat::ported_survive { void off(); }
 namespace nocat::ported_tidy { void off(); }
 namespace nocat::ported_mults { void off(); }
 namespace nocat::ported_qol { void off(); }
@@ -121,7 +123,7 @@ void effectsOff() {
     firstperson::off();
     player::reset();
     world::reset();
-    sandbox::reset(); nocat::ported_play::off(); nocat::ported_drive::off(); nocat::ported_modes::off(); nocat::ported_world::off(); nocat::ported_pins::off(); nocat::ported_trains::off(); nocat::ported_engines::off(); nocat::ported_fight::off(); nocat::ported_extra::off(); nocat::ported_photo::off(); nocat::ported_power::off(); nocat::ported_stance::off(); nocat::ported_radio::off(); nocat::ported_scene::off(); nocat::ported_snow::off(); nocat::ported_chaos::off(); nocat::ported_looks::off(); nocat::ported_wear::off(); nocat::ported_tune::off(); nocat::ported_stunts::off(); nocat::ported_rescue::off(); nocat::ported_people::off(); nocat::ported_route::off(); nocat::ported_screen::off(); nocat::ported_feel::off(); nocat::ported_storm::off(); nocat::ported_ball::off(); nocat::ported_flight::off(); nocat::ported_stunts2::off(); nocat::ported_funbits::off(); nocat::ported_padhud::off(); nocat::ported_views::off(); nocat::ported_corefix::off(); nocat::ported_better::off(); nocat::ported_zworld::off(); nocat::ported_darkcity::off(); nocat::ported_zattack::off(); nocat::ported_zplace::off(); nocat::ported_heatfix::off(); nocat::ported_allpads::off(); nocat::ported_picture::off(); nocat::ported_tidy::off(); nocat::ported_mults::off(); nocat::ported_qol::off(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
+    sandbox::reset(); nocat::ported_play::off(); nocat::ported_drive::off(); nocat::ported_modes::off(); nocat::ported_world::off(); nocat::ported_pins::off(); nocat::ported_trains::off(); nocat::ported_engines::off(); nocat::ported_fight::off(); nocat::ported_extra::off(); nocat::ported_photo::off(); nocat::ported_power::off(); nocat::ported_stance::off(); nocat::ported_radio::off(); nocat::ported_scene::off(); nocat::ported_snow::off(); nocat::ported_chaos::off(); nocat::ported_looks::off(); nocat::ported_wear::off(); nocat::ported_tune::off(); nocat::ported_stunts::off(); nocat::ported_rescue::off(); nocat::ported_people::off(); nocat::ported_route::off(); nocat::ported_screen::off(); nocat::ported_feel::off(); nocat::ported_storm::off(); nocat::ported_ball::off(); nocat::ported_flight::off(); nocat::ported_stunts2::off(); nocat::ported_funbits::off(); nocat::ported_padhud::off(); nocat::ported_views::off(); nocat::ported_corefix::off(); nocat::ported_better::off(); nocat::ported_zworld::off(); nocat::ported_darkcity::off(); nocat::ported_zattack::off(); nocat::ported_zplace::off(); nocat::ported_heatfix::off(); nocat::ported_allpads::off(); nocat::ported_picture::off(); nocat::ported_skybase::off(); nocat::ported_survive::off(); nocat::ported_tidy::off(); nocat::ported_mults::off(); nocat::ported_qol::off(); nocat::extrasv::off(); nocat::extrasp::off(); nocat::extrasm::off(); nocat::extrasu::off(); nocat::extrasn2::off(); nocat::extrasn::off(); nocat::ported::off();
     visuals::reset();
     npc::reset();
     drive::off();

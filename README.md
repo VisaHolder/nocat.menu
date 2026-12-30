@@ -62,6 +62,12 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 | Back | Backspace | B (Circle) |
 | Search everything | / | Search All |
 
+## New in 0.5
+
+- **Zombie City Survival:** wave after wave in the zombie city, with points, shops on the street and a best run for each difficulty
+- **Skybase:** a lounge high over the bay with a free gun shop, a free clothes shop, a locker, an ammo crate and parachutes
+- **Quieter zombies:** they no longer talk like people
+
 ## New in 0.4
 
 - **New look:** one flat panel with new icons, and the button pictures of the controller you use
@@ -87,6 +93,8 @@ Everything that changed is in the [changelog](CHANGELOG.md).
 - **Fly a UFO:** the alien ship from the game's own mission or a metal saucer, with flashing lights and a beam that lifts cars and people
 - **Zombie World:** a dead city in thick fog, with hardly a lamp on. Zombies shuffle about and come for you once they see or hear you, now and then a horde passes, and a survivor may join you. The whole menu still works. Missions, events and saves wait until you end it
 - **Zombie City:** the city from the game's own zombie arcade game, at night and in the fog. Arrive in the streets, in a garage or on a roof, alone or with Zombie World on
+- **Zombie City Survival:** hold out as long as you can. You start with a pistol, earn points and buy guns, armour and ammo from shops on the street. The menu's help is off during a run, and your guns, settings and place come back after it
+- **Skybase:** every gun with its versions, kits and bundles, clothes with masks and matching sets to try on, all free. Put guns and looks in the locker, fill up at the ammo crate, and jump off with a parachute
 - **Easter Eggs:** teleports to over 150 secrets, with a hint and the chapter you need
 - **Malibu Club:** walk into the hidden 2002 club without doing the puzzle
 - **Replay & Ghost:** rewind, replay your last seconds, race your own best lap

@@ -127,6 +127,8 @@ namespace nocat::ported_zplace { bool lab(const std::string& cmd); }
 namespace nocat::ported_heatfix { bool lab(const std::string& cmd); }
 namespace nocat::ported_allpads { bool lab(const std::string& cmd); }
 namespace nocat::ported_picture { bool lab(const std::string& cmd); }
+namespace nocat::ported_skybase { bool lab(const std::string& cmd); }
+namespace nocat::ported_survive { bool lab(const std::string& cmd); }
 namespace nocat::ported_tidy { bool lab(const std::string& cmd); }
 namespace nocat::ported_mults { bool lab(const std::string& cmd); }
 namespace nocat::ported_qol { bool lab(const std::string& cmd); }

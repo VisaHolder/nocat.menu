@@ -23,6 +23,7 @@
 // Up to kThingMax of each kind, kept as favthing.N=<kind>|<id>|<its name when added>. All Switches On / Off turns every
 // favorite switch on or off at once (the idea of lemonteaau's pull request #103).
 #include "kerosene.h"
+namespace nocat::ported_survive { bool on(); bool refuses(const ui::Item& row); bool refusesKey(int hotkey); }  // ported/ported_survive.cpp
 
 #include <set>
 
@@ -228,7 +229,7 @@ int setAllSwitches(bool on) {
         ui::Item& it = ui::get(page).items[size_t(at)];
         if (it.type != ui::Type::Toggle || !it.b || it.badge == ui::Badge::NA) continue;
         if (it.badge == ui::Badge::Exp && !ui::settings.experimental) continue;
-        if (*it.b == on) continue;
+        if (*it.b == on || (nocat::ported_survive::on() && nocat::ported_survive::refuses(it))) continue;
         *it.b = on;
         if (it.fn) it.fn();
         ++changed;

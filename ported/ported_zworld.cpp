@@ -76,6 +76,9 @@ void policeBack();
 int page(const char* title);
 }
 
+#if __has_include("ported_survive.cpp")
+namespace nocat::ported_survive { bool on(); }
+#endif
 namespace nocat::ported_zworld {
 bool on();
 namespace {
