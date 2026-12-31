@@ -168,6 +168,7 @@ void promptDraw() {  // the one you stand at: what it is, what it costs, the but
     const char* no = whyNot(p);
     const float line = y + py(64.f * k);
     if (no) return say(1, std::string(no), 0.5f, line, 20.f * k, no == kTooDear ? kRed : kSoft, 1);
+    if (g_gameDraws) return;  // the button and its ring are the game's own (ported_survive_prompt.inl)
     const std::string word = "Hold   " + price;
     const float bw = ui::usingPad() ? px(30.f * k) : px(30.f * k), tw = ui::textWidth(word, py(21.f * k)), x = 0.5f - (bw + px(10.f * k) + tw) * 0.5f;
     button(padWord(0), "E", x, line, 28.f * k, 1.f);

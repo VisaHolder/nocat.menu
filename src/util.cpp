@@ -480,6 +480,7 @@ bool Ini::load(const std::wstring& path) {
 bool Ini::save(const std::wstring& path, const char* header) const {
     std::string out;
     if (header) out += header;
+    if (!out.empty() && out.back() != '\n') out += '\n';
     for (const auto& p : kv) out += p.first + "=" + p.second + "\n";
     return writeFile(path, out);
 }
@@ -487,6 +488,7 @@ bool Ini::save(const std::wstring& path, const char* header) const {
 void Ini::saveSoon(const std::wstring& path, const char* header) const {
     std::string out;
     if (header) out += header;
+    if (!out.empty() && out.back() != '\n') out += '\n';
     for (const auto& p : kv) out += p.first + "=" + p.second + "\n";
     writeFileSoon(path, out);
 }

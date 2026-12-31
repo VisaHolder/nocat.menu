@@ -2661,8 +2661,8 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) 
         }
         ++g_presses[key];
         g_pressMods[key] = modsFrom(alt);
-        g_usingPad = isPadKey(int(key));
-        if (!g_usingPad) g_keySeen = true;
+        if (isPadKey(int(key))) g_usingPad = true;
+        else if (nocat::allpads::handKey(int(key)) && !(alt && key == VK_TAB)) g_usingPad = false, g_keySeen = true;
         if (g_typedWanted.load(std::memory_order_relaxed) && !isPadKey(int(key))) noteTyped(int(key), alt);
     }
 }

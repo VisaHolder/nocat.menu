@@ -610,3 +610,46 @@ std::string status() {
 }
 
 }  // namespace vspawn
+
+namespace vspawn {
+bool nocatObjectBegin(uint64_t key, Vector3 pos, uint64_t holder[4]) {
+    std::string why;
+    for (int i = 0; i < 4; ++i) holder[i] = 0;
+    if (!ready(&why)) return false;
+    uint64_t prog = currentProgram();
+    if (!prog) return false;
+    uint32_t token = 0;
+    uint64_t lender = 0;
+    if (!tokenOrLender(prog, kObjectTask, "object", &token, &lender, &why)) return false;
+    uint64_t cells[11] = {key, 0, 0, 0, 1, 0, 0, 0, 0, 0, token};
+    memcpy(&cells[1], &pos, 16);
+    uint64_t task = 0;
+    {
+        Lend lend;
+        if (lender && !lend.begin(lender, &why)) return false;
+        nativeInit(kCreateObject);
+        for (uint64_t c : cells) nativePush64(c);
+        task = nativeCall()[0];
+    }
+    if (!readable(task, 0x40)) return false;
+    reinterpret_cast<void (*)(void*, void*)>(g_imgLo + kPinRva)(holder, reinterpret_cast<void*>(task));
+    return uint32_t(holder[0]) != 0;
+}
+int nocatObjectPoll(uint64_t holder[4], Object* out) {  // 0 not yet, 1 there, -1 refused
+    const uint64_t at = resolveStrong(uint32_t(holder[0]));
+    if (!at || !readable(at, 0x40)) return 0;
+    const uint64_t* q = reinterpret_cast<const uint64_t*>(at);
+    if (((q[2] >> 16) & 0xFF) != 5) return 0;
+    const uint64_t err = q[4], a = q[5], b = q[6];
+    reinterpret_cast<void (*)(void*, void*)>(g_imgLo + kUnpinRva)(holder, nullptr);
+    if (err) return -1;
+    out->a = a, out->b = b;
+    return out->valid() ? 1 : -1;
+}
+void nocatObjectDrop(uint64_t holder[4]) {
+    Late l;
+    memcpy(l.holder, holder, sizeof(l.holder));
+    l.since = util::now(), l.what = "object", l.train = false;
+    g_late.push_back(l);
+}
+}  // namespace vspawn

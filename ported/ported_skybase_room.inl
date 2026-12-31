@@ -1,9 +1,10 @@
-// The skybase: the room. Included by ported_skybase.cpp. It is built from the game's own props, each put down once, frozen, with its own collision; nothing
-// has to be repeated while you are in it. Its own directions: x to the right and y to the open front as you look out, z up from the floor's top, in metres.
+// The skybase: the hall. Included by ported_skybase.cpp. It is one of the game's own places, a glass hall of two floors on top of a tower, with its own floors,
+// glass, lights and lifts (kRealHall); what is put into it is one table (ported_skybase_base_data.inl, made by a script), which also holds every piece of the
+// hall itself, for a copy of it up in the sky (kRealHall false). Its measure: x along the hall, y to the view, z up from the lower floor, in metres; the upper
+// floor is at 4. Each piece is put down once, frozen; most are handed back to the game then, so that they take no place in its list of things of scripts.
 //
-// 25 by 16.7 m, 4.1 m high: a floor and side walls of polished concrete, dark behind and above, the front open with a railing, and at its right end 3.8 m
-// without one, to jump from. Behind, left and right, the two shops, each behind a stone front with its own name; between them the bar under the big name; at
-// the view the lounge. The light: small warm spots in the ceiling over everything that matters, and two rows of long lines between them.
+// The real hall is only borrowed: what is switched off or hidden in it (hallClear) is put back by hallBack, whichever way you leave.
+constexpr bool kRealHall = !kFloats;  // true: the real one on its tower; false: the copy, floating over the bay
 struct Model { const char* name; Vector3 lo, hi; };  // its box as the game's files have it
 constexpr float kDeg = 0.01745329252f;
 enum Part { kBlock, kSlab, kRail, kFrame, kShort, kLong, kRack, kParts };
@@ -18,22 +19,45 @@ constexpr Model kModels[kParts] = {
 };
 #include "ported_skybase_goods.inl"
 #include "ported_skybase_lounge.inl"
-constexpr int kGoodsFrom = 100, kLoungeFrom = 200, kGunsFrom = 1000, kGunCount = int(sizeof(kGuns) / sizeof(kGuns[0])), kGunParts = 9;
+#include "ported_skybase_base_data.inl"
+#include "ported_skybase_own_data.inl"
+#include "ported_skybase_real.inl"
+#include "ported_skybase_lounge2_parts.inl"
+#include "ported_skybase_looks_plan.inl"
+constexpr int kGoodsFrom = 100, kLoungeFrom = 200, kBaseFrom = 2000, kBaseCount = int(std::size(kBasePieces));
+constexpr int kOwnFromPart = 4000;
 constexpr int good(int g) { return kGoodsFrom + g; }
 constexpr int lounge(int g) { return kLoungeFrom + g; }
-bool hung(const GunPart& q) { return q.m.name && !strstr(q.m.name, "_trigger_") && !strstr(q.m.name, "_bolt_") && !strstr(q.m.name, "_railmount_"); }  // nobody sees those from across a counter
-const Model& model(int part) { return part >= kGunsFrom ? kGuns[(part - kGunsFrom) / kGunParts][(part - kGunsFrom) % kGunParts].m : part >= kLoungeFrom ? kLounge[part - kLoungeFrom] : part >= kGoodsFrom ? kGoods[part - kGoodsFrom] : kModels[part]; }
-constexpr float kHalfX = 12.10f, kHalfY = 8.37f, kHigh = 4.10f, kOpenX = 8.32f;  // between the walls; the railing ends at kOpenX
-constexpr float kRackX = 11.35f, kRackY = 5.6f;
-constexpr float kStandX = 0.f, kStandY = -1.6f;  // where you arrive, facing the sign
-constexpr float kShopX = 9.1f, kShopIn = 6.10f, kFrontY = -3.30f, kCounterY = -5.6f, kPanelY = -8.20f;  // weapons at -kShopX, clothes at kShopX; the face of the stone behind them; a shop reaches from kShopIn to the side wall, its front is at kFrontY
-enum Look { kPlain, kWhite, kPurple, kLine, kSpot, kAmber, kViolet, kWarm, kDayPanel };
-struct Piece { int part; Vector3 mid, turn; Look look; bool solid; };  // the middle of its box; pitch, roll, yaw in degrees
-struct Made { Object o; int piece = 0; };
+const Model& model(int part) { return part >= kOwnFromPart ? kOwnModels[part - kOwnFromPart] : part >= kBaseFrom ? kBaseModels[part - kBaseFrom] : part >= kLooksFrom ? looksModel(part) : part >= kParts2From ? model2(part - kParts2From) : part >= kLoungeFrom ? kLounge[part - kLoungeFrom] : part >= kGoodsFrom ? kGoods[part - kGoodsFrom] : kModels[part]; }
+constexpr float kUp = kOwn ? kOwnUp : 4.0f, kHigh = 4.10f;       // the upper floor; the height of a room
+constexpr float kStandX = kOwn ? 0.f : 18.0f, kStandY = kOwn ? 9.6f : 2.0f, kStandYaw = kOwn ? 180.f : 101.6f;  // where you arrive: on the black road under the big opening, the name before you
+constexpr float kBrim[][3] = {  // both floors' edge: x, the shops' side y, the view side y
+    {-24.f, -13.4f, 0.4f}, {-20.f, -14.6f, 0.4f}, {-19.f, -14.9f, 13.6f}, {-16.f, -15.6f, 13.4f}, {-12.f, -16.2f, 11.8f}, {-8.f, -16.6f, 12.2f}, {-4.f, -16.8f, 12.2f}, {0.f, -16.6f, 12.4f}, {4.f, -16.2f, 13.2f}, {8.f, -15.5f, 14.5f},
+    {12.f, -14.6f, 16.6f}, {16.f, -13.3f, 18.9f}, {20.f, -11.6f, 20.8f}, {24.f, -9.7f, 21.7f}, {28.f, -7.3f, 21.6f}, {32.f, -4.8f, 19.9f}, {36.f, -1.0f, 16.2f}, {38.f, 2.7f, 12.9f}, {38.8f, 6.f, 9.f}};
+bool inHall(const Vector3& r) {
+    if (kOwn) return r.z > -0.6f && r.z < kOwnRoof - 0.6f && std::fabs(r.x) < 22.4f && r.y > -12.9f && r.y < 12.5f;
+    if (r.z < -0.6f || r.z > 7.9f) return false;
+    for (size_t i = 0; i + 1 < std::size(kBrim); ++i) {
+        const float* a = kBrim[i], *b = kBrim[i + 1];
+        if (r.x < a[0] || r.x > b[0]) continue;
+        const float k = (r.x - a[0]) / (b[0] - a[0]);
+        return r.y > a[1] + (b[1] - a[1]) * k - 0.4f && r.y < a[2] + (b[2] - a[2]) * k + 0.4f;
+    }
+    return false;
+}
+// The roof of the tower: its deck, the round helicopter pad above it, and what stands there for the lift (roof() in base.py): two doors, you come out before them.
+constexpr float kTowerRoof = 35.0f, kRoofZ = kRealHall ? kTowerRoof : kOwn ? kOwnRoof : 8.05f, kPadZ = kRealHall ? 40.7f : kRoofZ, kRoofDoors[2] = {1.20f, 9.0f};
+constexpr float kChutesAt[3] = {kOwn ? 17.5f : 5.6f, kOwn ? -4.87f : 10.3f, kOwn ? 180.f : 0.f};  // the rack with the parachutes: x, y, turn
+float floorOf(float z) { if (kOwn) return z < 4.f ? 0.f : z < kOwnRoof - 1.f ? kUp : kRoofZ; return z < 3.f ? 0.f : z < (kRealHall ? 12.f : 7.4f) ? kUp : z < kPadZ - 1.f ? kRoofZ : kPadZ; }  // which floor somebody at that height is on
+enum Look { kPlain, kWhite, kPurple, kLine, kSpot, kAmber, kViolet, kWarm, kDayPanel, kLampFirst = 32 };  // from kLampFirst on: the lamps of the table, kLampKinds
+struct Piece { int part; Vector3 mid, turn; Look look; bool solid; uint8_t tint = 0; bool lent = false, unseen = false; uint8_t zone = 0; bool must = false; };  // zone: see zoneOut. The middle of its box; pitch, roll, yaw in degrees
+constexpr uint8_t kZoneUp = 8;
+struct Made { Object o; int piece = 0; bool lent = false; };  // lent: handed back to the game; it stays while you are near
 std::vector<Piece> g_plan;
+size_t g_lateFrom = 0;                         // from here on what comes in while you are there already
 std::vector<Made> g_made;
-Vector3 g_base = {600.f, 1200.f, 800.f, 0.f};  // the middle of the floor's top
-float g_yaw = 180.f;                           // the front looks south: the towers to the right, the beaches to the left
+Vector3 g_base = kRealHall ? Vector3{-5.0875f, -937.0117f, 163.3378f, 0.f} : Vector3{1550.f, 350.f, 800.f, 0.f};  // the measure's zero
+float g_yaw = kRealHall ? 90.f : 180.f;
 
 Vector3 v3(float x, float y, float z) { return game::vec(x, y, z); }
 Vector3 spin(const Vector3& p, const Vector3& turn) {  // roll, then pitch, then yaw: the game's order 2
@@ -50,9 +74,11 @@ float facing(float yaw) { return std::remainder((g_yaw + yaw) * kDeg, 6.2831853f
 void bar(int part, const Vector3& mid, float out, bool upright, Look look) { g_plan.push_back({part, mid, v3(upright ? 90.f : 0.f, 0, out), look, false}); }
 constexpr float kBarLong = 0.918f;
 // Names, drawn with bars of two lengths, 7.5 cm thick, as letters of one height; every corner is a clean overlap. No letter with a half-high stroke (s, z).
-void sign(const char* word, float midX, float wall, float foot, bool tall) {  // tall: the t stands out above the others
-    constexpr float t = 0.0752f, L = 0.919f, S = 0.611f, gap = 0.30f, in = t / 2;
-    const auto wide = [](char c) { return c == '.' || c == 'i' || c == 'l' ? t : c == 'm' || c == 'w' ? 2 * L - t : c == 't' ? 0.76f : c == 'r' ? S : L; };
+void sign(const char* word, const Vector3& at, float yaw, bool tall) {  // at: the middle of its foot on the wall; yaw 0: read by somebody who looks at -y
+    const float midX = 0.f, wall = 0.f, foot = 0.f;
+    const size_t first = g_plan.size();
+    constexpr float t = 0.0752f, L = 0.919f, S = 0.611f, gap = 0.22f, in = t / 2;
+    const auto wide = [](char c) { return c == '.' || c == 'i' || c == 'l' ? t : c == 'm' || c == 'w' ? 2 * S - t : c == 't' ? 0.76f : S; };
     float all = gap * float(strlen(word) - 1);
     for (const char* c = word; *c; ++c) all += wide(*c);
     float x = midX + all * 0.5f;  // you read it from inside, looking at -y: to the right is -x
@@ -63,21 +89,21 @@ void sign(const char* word, float midX, float wall, float foot, bool tall) {  //
         const float w = wide(*q);
         const auto left = [&] { up(kLong, in, L / 2); };
         const auto right = [&] { up(kLong, w - in, L / 2); };
-        const auto top = [&] { flat(kLong, L / 2, L - in); };
-        const auto foot_ = [&] { flat(kLong, L / 2, in); };
+        const auto top = [&] { flat(kShort, S / 2, L - in); };
+        const auto foot_ = [&] { flat(kShort, S / 2, in); };
         switch (*q) {
             case 'n': left(), right(), top(); break;
             case 'u': left(), right(), foot_(); break;
             case 'o': left(), right(), foot_(), top(); break;
             case 'c': left(), foot_(), top(); break;
-            case 'a': up(kShort, in, S / 2), right(), foot_(), flat(kLong, L / 2, S - in), top(); break;
-            case 'e': left(), up(kShort, w - in, L - S / 2), foot_(), flat(kLong, L / 2, L - S + in), top(); break;
-            case 'm': left(), up(kLong, w / 2, L / 2), right(), top(), flat(kLong, w - L / 2, L - in); break;
-            case 'w': left(), up(kLong, w / 2, L / 2), right(), foot_(), flat(kLong, w - L / 2, in); break;
-            case 'h': left(), up(kShort, w - in, S / 2), flat(kLong, L / 2, S - in); break;
-            case 'd': right(), up(kShort, in, S / 2), foot_(), flat(kLong, L / 2, S - in); break;
-            case 'p': left(), up(kShort, w - in, L - S / 2), top(), flat(kLong, L / 2, L - S + in); break;
-            case 'g': right(), up(kShort, in, L - S / 2), top(), foot_(), flat(kLong, L / 2, L - S + in); break;
+            case 'a': up(kShort, in, S / 2), right(), foot_(), flat(kShort, S / 2, S - in), top(); break;
+            case 'e': left(), up(kShort, w - in, L - S / 2), foot_(), flat(kShort, S / 2, L - S + in), top(); break;
+            case 'm': left(), up(kLong, w / 2, L / 2), right(), top(), flat(kShort, w - S / 2, L - in); break;
+            case 'w': left(), up(kLong, w / 2, L / 2), right(), foot_(), flat(kShort, w - S / 2, in); break;
+            case 'h': left(), up(kShort, w - in, S / 2), flat(kShort, S / 2, S - in); break;
+            case 'd': right(), up(kShort, in, S / 2), foot_(), flat(kShort, S / 2, S - in); break;
+            case 'p': left(), up(kShort, w - in, L - S / 2), top(), flat(kShort, S / 2, L - S + in); break;
+            case 'g': right(), up(kShort, in, L - S / 2), top(), foot_(), flat(kShort, S / 2, L - S + in); break;
             case 'r': left(), flat(kShort, S / 2, L - in); break;
             case 'l': left(); break;
             case 'i': up(kShort, in, S / 2), dot(L - in); break;
@@ -85,120 +111,86 @@ void sign(const char* word, float midX, float wall, float foot, bool tall) {  //
             case '.': dot(in); break;
         }
     }
+    for (size_t i = first; i < g_plan.size(); ++i) { Piece& p = g_plan[i]; const Vector3 r = spin(p.mid, v3(0, 0, yaw)); p.mid = v3(at.x + r.x, at.y + r.y, at.z + r.z), p.turn.z += yaw; }
 }
-constexpr float kLightY[] = {-1.2f, 4.6f};
 void stand(int part, float x, float y, float yaw, float foot = 0.f, bool solid = true, Look look = kPlain) {  // on the floor, or on something foot high
     const Model& m = model(part);
     g_plan.push_back({part, v3(x, y, foot + (m.hi.z - m.lo.z) / 2), v3(0, 0, yaw), look, solid});
 }
-void spotAt(float x, float y) { g_plan.push_back({lounge(kSpotLight), v3(x, y, kHigh - 0.003f), v3(0, 0, 0), kSpot, false}); }
-void panelAt(float x, float y) { g_plan.push_back({lounge(kPanel), v3(x, y, kHigh - 0.057f), v3(0, 0, 0), kDayPanel, false}); }
-void gateway(float half, float wallX, float y, float out, Look look) {  // two uprights and a line above, on a side wall
-    for (const float side : {-1.f, 1.f}) for (int i = 0; i < 3; ++i) bar(kLong, v3(wallX, y + side * half, 0.46f + float(i) * kBarLong), out, true, look);
-    for (const float side : {-1.f, 1.f}) bar(kLong, v3(wallX, y + side * 0.4595f, 2.755f + 0.0375f), out, false, look);
+void spotAt(float x, float y, float z = 3.27f) { g_plan.push_back({lounge(kSpotLight), v3(x, y, z), v3(0, 0, 0), kSpot, false}); }
+// Along the light stone wall behind the bar, across from the lifts: the lockers, the ammo crate, and the barber's corner (ported_skybase_looks_data.inl).
+constexpr Vector3 kStoneAt = {kOwn ? 20.9f : -9.50f, kOwn ? -5.42f : 6.47f, 0.f, 0.f};
+constexpr float kStoneYaw = kOwn ? 180.f : 173.f;   // what stands with its back to it
+Vector3 stoneAt(float along, float out, float z) { const float t = kOwn ? 0.f : 7.f, c = std::cos(t * kDeg), s = std::sin(t * kDeg); return v3(kStoneAt.x - along * c + out * s, kStoneAt.y + along * s + out * c, z); }
+constexpr float kLockerAt = 1.05f, kAmmoAt = 2.35f;  // along it
+void stores() {
+    for (const float s : {-1.f, 1.f}) { const Vector3 p = stoneAt(kLockerAt + s * 0.36f, 0.28f, 0); stand(lounge(kLockers), p.x, p.y, kStoneYaw); }
+    const Vector3 a = stoneAt(kAmmoAt, 0.36f, 0);
+    stand(lounge(kAmmoCrate), a.x, a.y, kStoneYaw), stand(lounge(kAmmoBoxes), a.x, a.y, kStoneYaw, 0.505f, false);
+    stand(kRack, kChutesAt[0], kChutesAt[1], kChutesAt[2], kOwn ? 0.f : kRoofZ);
+    const Vector3 l = stoneAt(kLockerAt, 1.3f, 0), m = stoneAt(kAmmoAt, 1.3f, 0);
+    spotAt(l.x, l.y), spotAt(m.x, m.y);
 }
-constexpr float kLockerY = -1.0f, kAmmoY = -2.55f;
-void shopFronts() {  // the two fronts: stone above with its name, one line of the shop's own colour along its lower edge; the wall between shop and bar; stone behind the goods
-    for (const float s : {-1.f, 1.f}) {
-        for (int i = 0; i < 2; ++i) g_plan.push_back({lounge(kStone), v3(s * (kShopIn + (i ? 4.44f : 1.56f)), kFrontY + (i ? 0.015f : 0.f), kHigh - 0.627f), v3(0, 90, 180), kPlain, true});
-        for (int i = 0; i < 6; ++i) bar(kLong, v3(s * kShopX + (float(i) - 2.5f) * kBarLong, kFrontY + 0.070f, kHigh - 1.215f), 90, false, s < 0 ? kAmber : kViolet);  // along the front, under the name
-        for (const float y : {-3.95f, -6.25f}) panelAt(s * kShopX, y);
-        for (int i = 0; i < 4; ++i) g_plan.push_back({lounge(kStone), v3(s * (kShopIn + (i & 1 ? 4.44f : 1.56f)), kPanelY - (i & 1 ? 0.028f : 0.013f), 0.90f + 0.625f + float(i / 2) * 1.249f), v3(0, 90, 180), kPlain, false});
-        for (const float x : {-1.1f, 1.1f}) spotAt(s * kShopX + x, kCounterY + 0.95f), spotAt(s * kShopX + x, kPanelY + 1.05f);
-    }
-    sign("heat", -kShopX, kFrontY + 0.028f, kHigh - 1.085f, false), sign("drip", kShopX, kFrontY + 0.028f, kHigh - 1.085f, false);
-}
-void hangGun(int gun, int place) {  // all its parts; three places over three, muzzles to the right as you look at them
-    for (int i = 0; i < kGunParts; ++i) {
-        const GunPart& q = kGuns[gun][i];
-        if (hung(q)) g_plan.push_back({kGunsFrom + gun * kGunParts + i, v3(-kShopX + 1.30f - float(place % 3) * 1.30f - q.mid.x, kPanelY + 0.07f - q.mid.y, (place < 3 ? 2.18f : 1.62f) + q.mid.z), v3(0, 0, 180), kPlain, false});
-    }
-}
-void shops() {  // what is on the counters and on the walls behind them
-    const auto add = [](int part, float x, float y, float z, float yaw, bool solid = false) { g_plan.push_back({part, v3(x, y, z), v3(0, 0, yaw), kPlain, solid}); };
-    for (int i = -1; i <= 1; ++i) add(good(kCase), -kShopX + float(i) * 1.401f, kCounterY, 0.45f, 180, true), add(good(kDesk), kShopX + float(i) * 1.401f, kCounterY, 0.45f, 180, true);
-    for (int i = -1; i <= 1; ++i) add(good(i ? kBoxes : kBoxes2), -kShopX + float(i) * 1.401f, kCounterY, i ? 0.243f : 0.268f, 180);
-    const auto hang = [&](int g, float x) {  // on hangers, one behind the other along the rail
-        const Model& m = kGoods[g];
-        add(good(g), x, kPanelY + 0.36f, 2.28f + (m.lo.z + m.hi.z) / 2, 90);
-    };
-    for (const float side : {-1.f, 1.f}) add(good(kHangRail), kShopX + side * 0.95f, kPanelY + 0.183f, 2.28f, 180);
-    hang(kBlazers, kShopX - 1.50f), hang(kTruckers, kShopX - 0.93f), hang(kBikers, kShopX - 0.40f), hang(kBlazers2, kShopX + 0.45f), hang(kTops, kShopX + 1.25f);
-    add(good(kShirts), kShopX + 1.55f, kCounterY, 0.949f, 180), add(good(kShirts), kShopX + 1.15f, kCounterY, 0.949f, 180), add(good(kJeans), kShopX + 1.95f - 3.9f, kCounterY, 0.990f, 180);
-    stand(lounge(kSuit), kShopIn + 0.60f, kCounterY + 0.75f, 180);
-    add(lounge(kCurtain), kHalfX - 0.12f, -6.85f, 1.42f, -90);  // where you change
-    stand(lounge(kAmmoShelf), -kHalfX + 0.32f, -7.0f, 90);
-    add(lounge(kPartsWall), -kShopIn - 0.28f, -6.6f, 1.65f, -90);
-    for (int g = 0; g < kGunCount; ++g) hangGun(g, g);
-}
-void barAndLounge() {
-    for (int i = -1; i <= 1; ++i) stand(lounge(kBar), float(i) * 1.803f, -5.90f, 0);  // the drinks' side to the wall
-    for (const float s : {-1.f, 1.f}) {
-        stand(lounge(kBarShelf), s * 1.512f, -7.93f, 180);
-        for (const float x : {1.02f, 1.98f}) bar(kLong, v3(s * x, -7.90f, 0.945f), 90, false, kWarm);  // behind the bottles
-        stand(lounge(kSpirits), s * 1.512f, -7.77f, 90, 0.90f, false);
-        for (const float x : {0.70f, 2.10f}) stand(lounge(kStool), s * x, -4.95f, 0);
-        spotAt(s * 1.6f, -5.0f), panelAt(s * 1.6f, -6.60f);
-        const int a = s < 0 ? kWhiskey : kGin, b = s < 0 ? kVodka : kRum;
-        for (const float x : {0.55f, 2.47f}) {  // the bays left and right in each shelf: two bottles, and one above
-            stand(lounge(a), s * x - 0.10f, -8.10f, 180, 1.36f, false), stand(lounge(x < 1.f ? kTequila : b), s * x + 0.12f, -8.10f, 180, 1.36f, false);
-            stand(lounge(x < 1.f ? b : kTequila), s * x, -8.10f, 180, 1.81f, false);
-        }
-    }
-    // the lounge at the view: one round sofa, open to the front
-    stand(lounge(kRugWide), 0.f, 4.2f, 0, 0.003f, false);
-    stand(lounge(kSofaCurved), 0.f, 3.0f, 180);
-    stand(lounge(kTableLong), 0.f, 4.35f, 90);
-    stand(lounge(kCooler), 0.45f, 4.35f, 0, 0.42f, false);
-    stand(lounge(kChairShell), 2.0f, 6.35f, -43), stand(lounge(kChairShell), -2.0f, 6.35f, 43);
-    stand(lounge(kTableSide), 0.f, 6.7f, 0);
-    g_plan.push_back({lounge(kPendant), v3(0.f, 4.35f, kHigh - 0.90f), v3(0, 0, 0), kWarm, false});
-    stand(lounge(kLampWide), 3.95f, 2.1f, 0, 0, true, kWarm), stand(lounge(kLampWide), -3.95f, 2.1f, 0, 0, true, kWarm);
-    // the quiet corner on the left, under two pictures
-    stand(lounge(kRugSquare), -9.55f, 3.8f, 90, 0.003f, false);
-    stand(lounge(kSofaBlack), -11.45f, 3.8f, 90);
-    stand(lounge(kTableRound), -9.65f, 3.8f, 0);
-    stand(lounge(kChairTufted), -7.85f, 3.05f, -90), stand(lounge(kChairTufted), -7.85f, 4.55f, -90);
-    for (const float s : {-1.f, 1.f}) g_plan.push_back({lounge(s < 0 ? kArtSun : kArtRust), v3(-kHalfX + 0.05f, 3.8f + s * 1.25f, 2.25f), v3(0, 0, 90), kPlain, false}), spotAt(-10.3f, 3.8f + s * 1.25f);
-    stand(lounge(kLampCube), -11.6f, 1.05f, 0, 0, true, kWarm);
-    stand(lounge(kFigure), -11.45f, 7.2f, 60);
-    // the right side stays open: the way to the edge
-    stand(lounge(kMoon), 10.6f, 0.2f, 0);
-}
+#include "ported_skybase_range.inl"
+#include "ported_skybase_looks_place.inl"
 void plan() {
     g_plan.clear();
-    const auto add = [](int part, float x, float y, float z, float pitch, float yaw, Look look = kPlain, bool solid = true) { g_plan.push_back({part, v3(x, y, z), v3(pitch, 0, yaw), look, solid}); };
-    for (int j = 0; j < 4; ++j) for (int i = 0; i < 6; ++i) add(kBlock, (float(i) - 2.5f) * 4.180f, (float(j) - 1.5f) * 4.184f, -0.901f, 90, 0);
-    for (int j = 0; j < 4; ++j) for (const float side : {-1.f, 1.f}) add(kBlock, side * (kHalfX + 0.901f), (float(j) - 1.5f) * 4.184f, 2.093f - 0.03f, 0, side < 0 ? -90.f : 90.f);
-    for (int i = 0; i < 5; ++i) add(kSlab, (float(i) - 2.f) * 4.996f, -kHalfY + 0.07f, kHigh - 2.45f, 90, 0);
-    for (int j = 0; j < 3; ++j) for (int i = 0; i < 5; ++i) add(kSlab, (float(i) - 2.f) * 4.996f, -5.86f + float(j) * 4.996f, kHigh + 0.05f, 0, 0);
-    for (const float side : {-1.f, 1.f}) add(kSlab, side * kShopIn, kFrontY - 2.5f, kHigh - 2.51f, 90, 90);  // between shop and bar
-    for (int i = 0; i < 4; ++i) add(kRail, -kHalfX + 2.55f + float(i) * 5.10f, kHalfY + 0.055f, 0.50f, 0, 0);
-    for (const float y : kLightY) for (const float side : {-1.f, 1.f}) add(good(kStrip), side * 5.92f, y, kHigh - 0.130f, 180, 0, kLine, false);
-    shopFronts();
-    sign("nocat.menu", 0.f, -kHalfY + 0.12f, 2.775f, true);
-    barAndLounge();
-    // the wall beside the gun shop: lockers and the crate
-    for (const float s : {-1.f, 1.f}) stand(lounge(kLockers), -kHalfX + 0.27f, kLockerY + s * 0.37f, 90);
-    for (const float s : {-1.f, 1.f}) bar(kLong, v3(-kHalfX + 0.04f, kLockerY + s * 0.4595f, 2.20f), 0, false, kWhite);
-    spotAt(-10.9f, kLockerY);
-    stand(lounge(kAmmoCrate), -kHalfX + 0.36f, kAmmoY, 90), stand(lounge(kAmmoBoxes), -kHalfX + 0.34f, kAmmoY, 90, 0.505f, false);
-    bar(kLong, v3(-kHalfX + 0.04f, kAmmoY, 1.45f), 0, false, kAmber), spotAt(-10.9f, kAmmoY);
-    // the edge: the rack in a gateway of light, and a line along the floor's end, shining up: here is no railing
-    add(kRack, kRackX, kRackY, 0.767f, 0, 90);
-    gateway(0.92f, kHalfX - 0.04f, kRackY, 180, kPurple), spotAt(10.6f, kRackY);
-    add(good(kEdgeLight), kOpenX + 2.94f, kHalfY + 0.108f, -0.130f, 0, 0, kPurple, false);
-    shops();
+    beamsIn();
+    if (kOwn) {  // our own building: one table, all of it before you see it, nothing swapped after that
+        const auto own = [](bool firm) {
+            for (const BasePiece& p : kOwnPieces) if (firm == bool(p.flags & 1))
+                g_plan.push_back({kOwnFromPart + p.part, v3(p.x, p.y, p.z), v3(p.pitch, p.roll, p.yaw), kPlain, !(p.flags & 4), p.tint, !firm, bool(p.flags & 2), 0, true});
+        };
+        own(true);
+        g_lateFrom = g_plan.size();
+        own(false);
+        stores(), loungePlan();
+        if (kOwnShops) looksPlan();
+        for (Piece& p : g_plan) if (p.part < kOwnFromPart) {
+            p.must = true, p.zone = 0;
+            const int two = p.part - kParts2From;  // the balls, the cue and the pad are moved: those stay ours too
+            if (!p.solid && !(two >= kBall0 && two < kBall0 + 16) && two != kCue && two != kCalPad) p.lent = true;
+        }
+        util::log("skybase: our own building: %zu pieces are planned, %zu of them stay ours", g_plan.size(), size_t(std::count_if(g_plan.begin(), g_plan.end(), [](const Piece& p) { return !p.lent; })));
+        return;
+    }
+    const auto base = [](bool firm) {
+        for (const BasePiece& p : kBasePieces) if (!(kRealHall && (p.flags & 8)) && firm == bool(p.flags & 1)) {
+            const bool lamp = p.flags & 16;
+            if (lamp && p.tint < kLampsOnly && beamsOn()) continue;  // drawn instead: kBaseLamps
+            const bool top = !kRealHall && (p.z > 20.f || (p.z > 7.8f && (p.flags & 8) && !strncmp(kBaseModels[p.part].name, "prop_am_code", 12)));
+            g_plan.push_back({kBaseFrom + p.part, v3(p.x, p.y, p.z > 20.f ? p.z - kTowerRoof + kRoofZ : p.z), v3(p.pitch, p.roll, p.yaw), lamp && !(p.tint == kLampsOnly && beamsOn()) ? Look(kLampFirst + p.tint) : kPlain, !(p.flags & 4), uint8_t(p.flags & 16 ? 0 : p.tint), !firm, bool(p.flags & 2), top ? kZoneUp : uint8_t(p.flags >> 5), &p - kBasePieces < kBaseMust});
+        }
+    };
+    base(true);
+    stores(), loungePlan(), looksPlan();
+    sign("nocat.menu", v3(8.24f, -0.42f, 3.28f), -64.5f, true);  // on the edge of the upper floor, towards the big opening
+    rangePlan();  // up on the roof
+    g_lateFrom = g_plan.size();
+    base(false);
+    if (!kRealHall) for (Piece& p : g_plan) if (!p.lent) {  // up there the hall itself needs the game's 400 places: only what you stand on stays ours, and the counters
+        const char* n = model(p.part).name;
+        if (!p.solid || strstr(n, "wall_") || p.look != kPlain) p.lent = p.must = true;
+    }
+    util::log("skybase: %zu pieces are planned, %zu of them stay ours", g_plan.size(), size_t(std::count_if(g_plan.begin(), g_plan.end(), [](const Piece& p) { return !p.lent; })));
 }
 bool colour(const Entity& e, int r, int g, int b) { constexpr uint64_t k = 0x9DD690B6913D5986ull; return game::nativeOk(k) && yes(vh::invoke<BOOL>(k, e, r, g, b)); }
 void strength(const Entity& e, float s) { constexpr uint64_t k = 0x53A80D1BF83F0785ull; if (game::nativeOk(k)) vh::invoke<void>(k, e, s); }
 // One prop: its box's middle to `mid`, turned. How far off it came out is measured with the game's own sums, and put right once.
+void settle(const Object& o, const Model& m, const Vector3& mid, const Vector3& turn, float* off_);
 bool put(const Model& m, const Vector3& mid, const Vector3& turn, Object* out, float* off_) {
     const uint64_t key = util::modelKey(m.name);
     const Vector3 c = v3((m.lo.x + m.hi.x) / 2, (m.lo.y + m.hi.y) / 2, (m.lo.z + m.hi.z) / 2);
     const Vector3 w = spin(c, turn), at = v3(mid.x - w.x, mid.y - w.y, mid.z - w.z);
     Object o;
     if (!game::createObject(key, at, &o) || !game::exists(o)) return false;
+    settle(o, m, mid, turn, off_);
+    *out = o;
+    return true;
+}
+void settle(const Object& o, const Model& m, const Vector3& mid, const Vector3& turn, float* off_) {
+    const Vector3 c = v3((m.lo.x + m.hi.x) / 2, (m.lo.y + m.hi.y) / 2, (m.lo.z + m.hi.z) / 2);
+    const Vector3 w = spin(c, turn), at = v3(mid.x - w.x, mid.y - w.y, mid.z - w.z);
     ENTITY::FREEZE_ENTITY_POSITION(o, TRUE);
     const float k = game::rotIsDegrees() ? 1.f : kDeg;
     const auto deg = [](float d) { return std::remainder(d, 360.f); };
@@ -214,15 +206,15 @@ bool put(const Model& m, const Vector3& mid, const Vector3& turn, Object* out, f
         const Vector3 wc = spin(m.hi, turn), wm = spin(c, turn);
         *off_ = std::max(d, game::dist(game::offset(o, m.hi.x, m.hi.y, m.hi.z), v3(mid.x + wc.x - wm.x, mid.y + wc.y - wm.y, mid.z + wc.z - wm.z)));
     }
-    *out = o;
-    return true;
 }
 // What each kind of light gives. The native sets the strength as it stands in the game's files, it doesn't multiply: 1 is as good as off. 0: as the file has it.
 // By day the eye is set to the sky, and the room needs several times as much; that is changed once at dawn and once at dusk.
 struct Shine { int r, g, b; float night, day; };
 float g_dayLight = 12.f;
 bool g_byDay = false;
+float g_lampTimes = 1.f;  // the lab tries others
 Shine shineOf(Look look) {
+    if (look >= kLampFirst) { const LampKind& l = kLampKinds[look - kLampFirst]; return {l.r, l.g, l.b, std::max(0.01f, l.night * g_lampTimes), std::max(0.01f, l.day * g_lampTimes)}; }
     switch (look) {
         case kWhite: return {255, 248, 240, 70.f, 300.f};
         case kLine: return {255, 226, 198, 1500.f, 2240.f};
@@ -253,263 +245,407 @@ void dress(const Object& o, Look look, bool solid) {
     if (!solid) ENTITY::SET_ENTITY_COLLISION(o, FALSE, FALSE, FALSE);
     shine(o, look);
 }
-// Making the room. Only the floor, the walls, the ceiling and the railing are waited for; everything else comes if the game has its model in time, and is put
-// in later when it doesn't (laterTick). A model may never come, and one create may hold for 12 s: so a model that failed once is never asked again.
-struct PropWant { const char* name; uint64_t key; int stage; bool in = false, bad = false; double next = 0; };  // stage: 1 the room itself, 2 what is in it, 3 the guns on the wall
+// Making it. The game loads a model for as long as it takes, so many pieces are asked for at the same time and each is put in its place when it is there
+// (makerTick, every frame): what you stand on and what is near you behind the black (build), the rest while you are there (laterTick). What the game got back
+// (lent) it may tidy away when you are far; the watch puts it there again, where you don't look.
+#include "ported_skybase_real_types.inl"
+struct PropWant { const char* name; uint64_t key; int stage; bool in = false, bad = false; double next = 0; bool late = false, direct = false; };  // stage: 1 waited for, 2 the rest
 std::vector<PropWant> g_want;
-std::vector<char> g_state;  // a piece: 0 not made yet, 1 made, 2 given up
+std::vector<int> g_wantOf;  // a piece's model in g_want
+std::vector<char> g_state;  // a piece: 0 not made yet, 1 made, 2 given up, 3 on its way, 4 not wanted where you are now
 double g_from = 0;          // when it was begun
-bool g_restDone = true, g_restJob = false, g_plainGuns = false;
+bool g_restDone = true;
 int g_epoch = 0;
-int stageOf(int part) { return part <= kRail ? 1 : part >= kGunsFrom ? 3 : 2; }
+bool g_making2 = false;  // the pieces are being made from step(), while the people and cars come
+int stageOf(const Piece& p) { return p.lent ? 2 : 1; }
 bool modelIn(uint64_t key) {  // asks for it, doesn't wait
     vh::invoke<void>(0x9DB903CF05D701C5ull, key, FALSE);
     return (vh::invoke<uint64_t>(0x622A2E49ED7C4747ull, key) & 0xFF) != 0;
 }
-PropWant* wantOf(int part) { const char* n = model(part).name; for (PropWant& w : g_want) if (!strcmp(w.name, n)) return &w; return nullptr; }
+// Every piece keeps one of the game's 1850 references, so what cannot be told apart or seen from where you are is not there: the guns on the weapon shop's wall
+// are one model each from across the hall (the store's own stand-ins) and all their parts from close by, and the clothes shop's goods are out in and before the weapon shop.
+bool g_zNear = false, g_zIn = false;
+bool g_zUp = false;  // you are on the roof of the copy, or look at it from outside: only then its top is there
+bool g_zOff = false;  // you are on the roof, or the picture is well outside: nobody sees the goods in the shops
+float rimAway(const Vector3& r);
+bool zoneOut(const Piece& p) { if (p.zone == kZoneUp) return !g_zUp; return p.zone == 1 ? !g_zNear || g_zOff : p.zone == 2 ? g_zNear || g_zOff : p.zone == 4 ? g_zIn || g_zOff : p.zone == 3 ? g_zIn : false; }
+int wantedNow() { int n = 0; for (const char c : g_state) n += c != 4; return n; }
+bool byGuns(const Vector3& r, float from, float wide) {  // from: how far in through the weapon shop's front
+    const float x = r.x + 22.30f, y = r.y + 1.81f, in = -0.986f * x + 0.165f * y, side = 0.165f * x + 0.986f * y;
+    return r.z > -1.f && r.z < 3.4f && in > from && in < 9.5f && std::fabs(side) < wide;
+}
 void wantAll() {  // whatever is new in the plan
-    g_state.resize(g_plan.size(), 0);
-    for (const Piece& p : g_plan) if (!wantOf(p.part)) {
-        PropWant w{model(p.part).name, util::modelKey(model(p.part).name), stageOf(p.part)};
-        w.bad = !game::modelValid(w.key);
-        if (w.bad) util::log("skybase: %s: the game doesn't know it", w.name);
-        g_want.push_back(w);
+    if (g_state.empty()) g_zNear = g_zIn = g_zUp = g_zOff = false;
+    for (size_t i = g_state.size(); i < g_plan.size(); ++i) g_state.push_back(zoneOut(g_plan[i]) ? 4 : 0);
+    for (size_t i = g_wantOf.size(); i < g_plan.size(); ++i) {
+        const Piece& p = g_plan[i];
+        const char* n = model(p.part).name;
+        size_t k = 0;
+        while (k < g_want.size() && strcmp(g_want[k].name, n)) ++k;
+        if (k == g_want.size()) {
+            PropWant w{n, util::modelKey(n), stageOf(p)};
+            w.bad = !game::modelValid(w.key);
+            if (w.bad && typeOf(n) >= 0) w.bad = false, w.late = true;  // known in a moment
+            if (w.bad) util::log("skybase: %s: the game doesn't know it", n);
+            w.direct = !strncmp(n, "w_", 2) || typeOf(n) >= 0;  // a gun's parts, and some of the two stores', never say they are in; they are made without asking
+            g_want.push_back(w);
+        } else g_want[k].stage = std::min(g_want[k].stage, stageOf(p));
+        g_wantOf.push_back(int(k));
     }
 }
 void askFor(int most, double now) {  // up to that stage
+    const double t = now - g_from;
     for (PropWant& w : g_want) {
         if (w.in || w.bad || w.stage > most || now < w.next) continue;
-        w.next = now + 0.05, w.in = modelIn(w.key);
-        if (w.in && w.stage < 3 && now - g_from > 3.0) util::log("skybase: %s came after %.1f s", w.name, now - g_from);
+        w.next = now + 0.05;
+        if (w.late) {
+            if (game::modelValid(w.key)) w.late = false;
+            else { if (typesDone() && t > 5.0) w.late = false, w.bad = true, util::log("skybase: %s: the game doesn't know it", w.name); continue; }
+        }
+        w.in = modelIn(w.key) || w.direct || t > 9.0;  // some never say so: then the game loads it as it makes the piece
     }
 }
-bool allIn(int stage) { for (const PropWant& w : g_want) if (w.stage == stage && !w.in && !w.bad) return false; return true; }
-void letModelsGo() { for (const PropWant& w : g_want) if (!w.bad) game::releaseModel(w.key); g_want.clear(); }
-// The parts of a gun only come into the game once somebody carries that gun. So somebody behind the back wall, out of sight, is given one after the other; the
-// parts stay once they hang there. A gun that doesn't come leaves its place to one that did.
-bool standAt(const char* name, const Vector3& room, float yaw, Ped* out);
-struct Armourer { Ped p; int gun = -1, epoch = 0; double since = 0; bool busy = false, done = false; } g_armourer;
-constexpr uint32_t kGunIs[] = {0x5DD5E66Du, 0xD20C3144u, 0x2F824957u, 0xF238661Cu, 0x9B877501u, 0xD1882243u};  // which weapon each of kGuns is
-constexpr const char* kGunNames[] = {"KZ-59", "FRA", "FF-SR", "Moreland 850", "VF5", "M350"};
-static_assert(sizeof(kGunIs) / sizeof(kGunIs[0]) == size_t(kGunCount));
-int g_place[kGunCount] = {0, 1, 2, 3, 4, 5};  // which gun hangs where
-bool g_noGun[kGunCount] = {};
-void armourerGone() { if (g_armourer.p.valid()) gone(g_armourer.p); const bool busy = g_armourer.busy; g_armourer = {}, g_armourer.busy = busy; for (bool& b : g_noGun) b = false; }
+void letModelsGo(bool all) {  // a gun's parts stay loaded while the room is there: let go they come and go before your eyes
+    for (PropWant& w : g_want) if (!w.bad && w.in && (all || strncmp(w.name, "w_", 2))) game::releaseModel(w.key), w.in = false; }
+float g_worst = 0;
+bool g_full = false;
+struct Making { uint64_t holder[4]; int piece; double since; };
+std::vector<Making> g_making;
+struct Lending { size_t piece; Object o; double at; };
+std::vector<Lending> g_lending;
+std::vector<int> g_taken;  // pieces the game took away while you were in the room: they stay ours
+constexpr int kAtOnce = kFloats ? 48 : 32;
+double g_lastPlaced = 0, g_waits = 0;  // when the last piece came; all their waiting together
+void lend(Object o) { if (game::exists(o)) ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(&o); }
+std::vector<Object> g_toTake;  // lent pieces of a room that has gone
+void takeTick() {  // every frame: each has to be ours again before it can be deleted, and the game holds 400 such things at most, so a few at a time
+    for (int n = 0; n < 24 && !g_toTake.empty(); ++n) {
+        Object o = g_toTake.back();
+        if (game::exists(o)) {
+            if (!scriptRoom(2)) return;
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, TRUE, TRUE);
+            gone(o);
+        }
+        g_toTake.pop_back();
+        if (g_toTake.empty()) util::log("skybase: the last piece is taken away");
+    }
+}
+void takeAway(Made& m) {
+    if (!game::exists(m.o)) return;
+    if (m.lent) g_toTake.push_back(m.o);
+    else gone(m.o);
+}
+bool g_thin = false, g_thinAll = false;
+bool stayOuter(int piece);  // ported_skybase_stays.inl
+bool stayOver();
+void stayKeep();  // ported_skybase_stays.inl
+void stayTake();
 void roomGone() {
-    ++g_epoch;
-    for (Made& m : g_made) gone(m.o);
+    stayKeep();
+    g_thin = false;
+    ++g_epoch, g_making2 = false;
+    if (std::exchange(g_arrived, false)) util::log("skybase: while you were there %d pieces were made and %d had gone", g_afterMade, g_afterGone);
+    for (Making& q : g_making) vspawn::nocatObjectDrop(q.holder);
+    g_making.clear(), g_lending.clear(), g_taken.clear();
+    for (Made& m : g_made) takeAway(m);
     g_made.clear();
-    letModelsGo();
+    letModelsGo(true);
+    g_want.clear(), g_wantOf.clear();
+    typesGone();
     g_state.clear();
-    armourerGone();
     g_restDone = true;
 }
-float g_worst = 0;
-bool make(int i) {  // worker fiber. Its model is in
-    const Piece p = g_plan[size_t(i)];
-    const Model& m = model(p.part);
-    const int epoch = g_epoch;
-    const double t0 = util::now();
-    Made x;
-    x.piece = i;
-    float d = 0;
-    const bool ok = put(m, toWorld(p.mid), v3(p.turn.x, p.turn.y, p.turn.z + g_yaw), &x.o, &d);
-    if (epoch != g_epoch) { if (ok) gone(x.o); return false; }  // the room went meanwhile
-    g_state[size_t(i)] = ok ? 1 : 2;
-    if (!ok) {
-        if (PropWant* w = wantOf(p.part)) w->bad = true;
-        util::log("skybase: %s was not made (%.1f s): not asked for again", m.name, util::now() - t0);
-        return false;
+// Before you are put down in the city, and as soon as you are far: what stands up there keeps some 290 of the game's 400 places, and a busy part of the city can need 70 at once
+// (Port Gellhorn did: none was left, and the game ended). So all that is ours goes at once, but not the floor round where you stood last: a teleport that finds no ground takes you back there.
+Vector3 g_stoodAt{};
+void thinOut(const char* why) {
+    if (g_thin || g_made.empty()) return;
+    g_thin = true;
+    const bool outer = !strcmp(why, "you are far") && !stayOver();  // its outside stays in the sky; not while you are put down somewhere, behind the black
+    g_thinAll = !outer;
+    int n = 0;
+    for (size_t k = 0; k < g_made.size();) {
+        Made& m = g_made[k];
+        const Piece& p = g_plan[size_t(m.piece)];
+        if (m.lent || (outer && stayOuter(m.piece)) || (p.solid && (game::dist(p.mid, g_stoodAt) < 10.f || std::hypot(p.mid.x - kStandX, p.mid.y - kStandY) < 8.f))) { ++k; continue; }
+        gone(m.o), ++n;
+        g_state[size_t(m.piece)] = 4;
+        m = g_made.back(), g_made.pop_back();
     }
-    dress(x.o, p.look, p.solid);
-    g_made.push_back(x), g_worst = std::max(g_worst, d);
-    return true;
+    util::log("skybase: %s: %d pieces go at once, %zu stay for now", why, n, g_made.size());
+    poolSaid("before they are gone");
 }
-int nextReady(int stage) {  // a piece of that stage whose model is in; a gun only when all of it is
-    for (size_t i = 0; i < g_plan.size(); ++i) {
-        const int part = g_plan[i].part;
-        if (g_state[i] || stageOf(part) != stage) continue;
-        const PropWant* w = wantOf(part);
-        if (!w || w->bad) { g_state[i] = 2; continue; }
-        if (!w->in) continue;
-        if (stage == 3) {
-            const int gun = (part - kGunsFrom) / kGunParts;
-            bool whole = true;
-            for (int k = 0; k < kGunParts && whole; ++k) if (hung(kGuns[gun][k])) { const PropWant* q = wantOf(kGunsFrom + gun * kGunParts + k); whole = q && q->in && !q->bad; }
-            if (!whole) continue;
+void thickAgain() {  // you are up there after all
+    if (!std::exchange(g_thin, false)) return;
+    int n = 0;
+    for (char& c : g_state) if (c == 4) c = 0, ++n;
+    g_restDone = false, g_from = util::now();
+    util::log("skybase: still up there: %d pieces are made again", n);
+}
+void fullNow() {  // the game has no more places: the rest stays out
+    int n = 0;
+    for (char& c : g_state) if (!c) c = 2, ++n;
+    if (!std::exchange(g_full, true)) poolSaid(util::fmt("%d pieces stay out", n).c_str());
+}
+void placed(int i, const Object& o, double now) {
+    const Piece& p = g_plan[size_t(i)];
+    float d = 0;
+    settle(o, model(p.part), toWorld(p.mid), v3(p.turn.x, p.turn.y, p.turn.z + g_yaw), &d);
+    dress(o, p.look, p.solid);
+    if (p.unseen) ENTITY::SET_ENTITY_VISIBLE(o, FALSE);
+    if (p.tint) vh::invoke<void>(0xACDB2FCC68E25FFAull, o, int(p.tint));
+    Made x;
+    x.o = o, x.piece = i;
+    g_made.push_back(x), g_state[size_t(i)] = 1, g_worst = std::max(g_worst, d);
+    g_lastPlaced = now;
+    if (g_arrived) ++g_afterMade, util::log("skybase: AFTER your arrival made: %s at %.1f, %.1f, %.1f", model(p.part).name, p.mid.x, p.mid.y, p.mid.z);
+    if (p.lent && std::find(g_taken.begin(), g_taken.end(), i) == g_taken.end()) g_lending.push_back({size_t(i), o, now + 0.3});
+}
+bool g_lentFirst = false;  // only what is lent on: it needs one of the game's 400 places for a moment only, so it goes in while most of them are free
+int nextReady(int stage, bool firm) {  // a piece up to that stage whose model is in; firm: only what you walk on or into
+    if (kOwn && g_arrived) {  // what had gone comes back: what you walk on first, then the floors, then what is nearest
+        const Vector3 you = toRoom(game::coords(game::me()));
+        int is = -1;
+        float best = 1e9f;
+        for (size_t i = 0; i < g_plan.size(); ++i) {
+            if (g_state[i] || stageOf(g_plan[i]) > stage || (firm && !g_plan[i].must && g_plan[i].lent)) continue;
+            const PropWant& w = g_want[size_t(g_wantOf[i])];
+            if (w.bad) { g_state[i] = 2; continue; }
+            const float d = game::dist(g_plan[i].mid, you) + (g_plan[i].solid ? 0.f : strstr(model(g_plan[i].part).name, "floor") ? 100.f : 200.f);
+            if (w.in && d < best) best = d, is = int(i);
         }
-        return int(i);
+        return is;
+    }
+    for (size_t i = 0; i < g_plan.size(); ++i) {
+        if (g_state[i] || stageOf(g_plan[i]) > stage || (g_lentFirst && !g_plan[i].lent) || (firm && !g_plan[i].must && g_plan[i].lent)) continue;
+        const PropWant& w = g_want[size_t(g_wantOf[i])];
+        if (w.bad) { g_state[i] = 2; continue; }
+        if (w.in) return int(i);
     }
     return -1;
 }
+void makerTick(int stage, double now) {
+    for (size_t k = 0; k < g_making.size();) {
+        Making& q = g_making[k];
+        Object o;
+        const int r = vspawn::nocatObjectPoll(q.holder, &o);
+        if (!r && now - q.since < 12.0) { ++k; continue; }
+        if (r > 0) game::nocatObjectMade(o), g_waits += now - q.since, placed(q.piece, o, now);
+        else {
+            if (!r) vspawn::nocatObjectDrop(q.holder);
+            g_state[size_t(q.piece)] = 2, g_want[size_t(g_wantOf[size_t(q.piece)])].bad = true;  // not asked for again
+            util::log("skybase: %s was not made (%s)", model(g_plan[size_t(q.piece)].part).name, r ? "refused" : "12 s");
+        }
+        q = g_making.back(), g_making.pop_back();
+    }
+    for (size_t k = 0; k < g_lending.size();) {
+        if (now < g_lending[k].at) { ++k; continue; }
+        lend(g_lending[k].o);
+        for (Made& m : g_made) if (m.piece == int(g_lending[k].piece)) m.lent = true;
+        g_lending[k] = g_lending.back(), g_lending.pop_back();
+    }
+    for (int n = 0; n < 16 && g_making.size() < size_t(kAtOnce); ++n) {
+        const bool back = kOwn && g_arrived;  // you are there and the house stands: what had gone comes back a few at a time, each needs one of the 400 places for a moment only
+        if (back && g_making.size() + g_lending.size() >= 6 && !scriptRoom(100)) return;
+        if (!scriptRoom(int(g_making.size()) + (back ? 2 : 20))) { if (g_making.empty() && g_lending.empty() && g_toTake.empty()) fullNow(); return; }
+        const int i = nextReady(stage, refsRoom() < 275 + int(g_making.size()));  // few places left: the decoration waits
+        if (i < 0) return;
+        const Piece& p = g_plan[size_t(i)];
+        const Model& m = model(p.part);
+        const Vector3 c = v3((m.lo.x + m.hi.x) / 2, (m.lo.y + m.hi.y) / 2, (m.lo.z + m.hi.z) / 2);
+        const Vector3 w = spin(c, v3(p.turn.x, p.turn.y, p.turn.z + g_yaw)), mid = toWorld(p.mid);
+        Making q{};
+        q.piece = i, q.since = now;
+        if (!vspawn::nocatObjectBegin(util::modelKey(m.name), v3(mid.x - w.x, mid.y - w.y, mid.z - w.z), q.holder)) {
+            g_state[size_t(i)] = 2;
+            util::log("skybase: %s could not be begun", m.name);
+            continue;
+        }
+        g_state[size_t(i)] = 3;
+        g_making.push_back(q);
+    }
+}
 std::string leftOut() {
     std::string s;
-    int parts = 0;
-    const char* first = "";
-    for (const PropWant& w : g_want) if (!w.in) { if (w.stage < 3) s += util::fmt(" %s%s;", w.name, w.bad ? " (failed)" : ""); else if (!parts++) first = w.name; }
-    if (parts) s += util::fmt(" %d gun parts (the first: %s);", parts, first);
+    for (size_t i = 0; i < g_state.size(); ++i) if (g_state[i] != 1 && g_state[i] != 4 && s.size() < 700) s += util::fmt(" %s;", model(g_plan[i].part).name);
     return s;
 }
+#include "ported_skybase_hall.inl"
+void makerSaid(double now) {  // every five seconds: what is the brake, models or making
+    static double s_next = 0;
+    if (now < s_next && s_next - now < 6.0) return;
+    s_next = now + 5.0;
+    int in = 0, bad = 0;
+    for (const PropWant& w : g_want) in += w.in, bad += w.bad;
+    util::log("skybase: %.1f s: %d of %zu models in, %d not known; %zu pieces made, %zu on their way, %.2f s each; the hall ready %d", now - g_from, in, g_want.size(), bad, g_made.size(), g_making.size(), g_made.empty() ? 0.0 : g_waits / double(g_made.size()), int(g_hall.id && yes(INTERIOR::IS_INTERIOR_READY(g_hall.id))));
+}
+bool open_(int stage) { for (size_t i = 0; i < g_state.size(); ++i) if ((!g_state[i] || g_state[i] == 3) && stageOf(g_plan[i]) <= stage) return true; return false; }
 struct Built { int made = 0, asked = 0; bool firm = false; std::string missing; };
-Built build(const std::function<bool(float)>& step) {  // worker fiber, you are there already and frozen. step: how far along; false stops it. At most 6 s for models
-    Built b;
+bool prepare(const std::function<bool(float)>& step) {  // worker fiber, black, you are still where you were: the plan, its models asked for, and a look at one store of each kind
     roomGone();
     plan();
-    for (int g = 0; g < kGunCount; ++g) g_place[g] = g;
-    g_byDay = dayNow();
-    g_from = util::now(), g_worst = 0, g_restDone = g_restJob = g_plainGuns = false;
+    g_from = util::now(), g_worst = 0, g_waits = 0, g_restDone = g_full = false;
+    for (const double end = util::now() + 5.0; !g_toTake.empty() && util::now() < end; pause(0.004)) if (!step(0.01f)) return false;
     wantAll();
-    b.asked = int(g_plan.size());
+    if (kRealHall) hallAhead();
+    typesPin(), typesLook(0);
+    while (!typesDone()) {
+        typesTick(), askFor(2, util::now());
+        if (!step(0.02f)) { typesLook(kTypes); return false; }
+        pause(0.004);
+    }
+    if (!kRealHall) {  // the models too while you are still down there: for the first ten seconds so high up the game loads nothing else than the view
+        const auto all = [] { for (const PropWant& w : g_want) if (!w.in && !w.bad) return false; return true; };
+        const double t0 = util::now();
+        while (!all() && util::now() - t0 < 12.0) {
+            askFor(2, util::now()), makerSaid(util::now());
+            if (!step(0.02f)) return false;
+            pause(0.004);
+        }
+        int in = 0, bad = 0;
+        std::string not_;
+        for (const PropWant& w : g_want) { in += w.in, bad += w.bad; if (!w.in && not_.size() < 400) not_ += util::fmt(" %s", w.name); }
+        util::log("skybase: %d of %zu models in after %.1f s, %d not known; not in:%s", in, g_want.size(), util::now() - t0, bad, not_.empty() ? " none" : not_.c_str());
+    }
+    return true;
+}
+std::function<void()> g_onFirm;  // once, when the floor is there: what may stand on it already
+Built build(const std::function<bool(float)>& step) {  // worker fiber, you are there already and frozen. step: how far along; false stops it
+    Built b;
+    stayTake();
+    poolSaid("before the hall");
+    g_from = util::now();
     const auto secs = [] { return util::now() - g_from; };
-    util::log("skybase: %d pieces of %zu models asked for", b.asked, g_want.size());
-    for (; !allIn(1) && secs() < 6.0; pause(0.03)) { askFor(2, util::now()); if (!step(0.1f)) return b; }
-    if (!allIn(1)) { b.missing = leftOut(); util::log("skybase: after %.1f s the floor and walls are not all there:%s", secs(), b.missing.c_str()); return b; }
-    util::log("skybase: the models of floor and walls in after %.1f s", secs());
-    for (int i; (i = nextReady(1)) >= 0;) { askFor(2, util::now()); if (!make(i)) { b.missing = " a piece of floor or walls was not made;"; return b; } if (!step(0.4f)) return b; }
-    b.firm = true;
-    for (size_t i = 0; i < g_plan.size(); ++i) b.firm = b.firm && (stageOf(g_plan[i].part) != 1 || g_state[i] == 1);
-    util::log("skybase: floor and walls made after %.1f s", secs());
-    while (secs() < 9.0) {
-        askFor(2, util::now());
+    if (kRealHall && !hallClear(step)) { b.missing = " the hall did not load;"; return b; }
+    g_byDay = dayNow();
+    b.asked = int(g_plan.size());
+    util::log("skybase: %d pieces of %zu models asked for after %.1f s", b.asked, g_want.size(), secs());
+    g_fade.cover();
+    if (kRealHall) { b.firm = g_making2 = true; return b; }  // its floor and walls are there already
+    if (kOwn) {  // our own building: what is lent on goes first. After the other 300 only some 20 at a time would fit, and that took ten seconds
+        const auto open = [] { if (!g_making.empty() || !g_lending.empty()) return true; for (size_t i = 0; i < g_state.size(); ++i) if (!g_state[i] && g_plan[i].lent) return true; return false; };
+        for (g_lentFirst = true; secs() < 7.0 && open(); pause(0.004)) {
+            askFor(2, util::now()), makerTick(2, util::now()), makerSaid(util::now());
+            if (!step(0.1f)) { g_lentFirst = false; return b; }
+        }
+        g_lentFirst = false;
+        util::log("skybase: what is lent on is in after %.1f s, %zu pieces", secs(), g_made.size());
+    }
+    while (secs() < 14.0 && open_(1)) {  // what stays ours: the ground under you, the shops' counters, the roof
+        askFor(2, util::now()), makerTick(1, util::now()), makerSaid(util::now());
+        if (!step(0.4f)) return b;
+        pause(0.004);
+    }
+    if (g_onFirm && !open_(1)) std::exchange(g_onFirm, nullptr)();
+    const auto mustOpen = [] { for (size_t i = 0; i < g_state.size(); ++i) if (g_plan[i].must && (!g_state[i] || g_state[i] == 3)) return true; return false; };
+    while (secs() < 20.0 && mustOpen()) {  // the place itself and what stands in both shops: before you see it
+        askFor(2, util::now()), makerTick(2, util::now()), makerSaid(util::now());
         if (!step(0.8f)) return b;
-        if (const int i = nextReady(2); i >= 0) { const double t0 = util::now(); make(i); if (util::now() - t0 > 2.0) break; }
-        else if (allIn(2) || secs() > 6.0) break;
-        else pause(0.03);
+        pause(0.004);
     }
     b.made = int(g_made.size());
-    util::log("skybase: %d of %d pieces after %.1f s, the worst %.3f m off; the guns and the rest come while you are there", b.made, b.asked, secs(), g_worst);
+    b.firm = kRealHall || !open_(1);
+    if (!b.firm) b.missing = leftOut();
+    poolSaid("as the screen comes back");
+    util::log("skybase: %d of %d pieces after %.1f s, the worst %.3f m off; the rest comes while you are there", b.made, b.asked, secs(), g_worst);
     return b;
 }
-void refill();
-void armJob();
-void plainGuns(const char* why) {  // no guns to hang there: bags and holsters, as in any gun store
-    g_plainGuns = true;
-    util::log("skybase: the guns for the wall: %s: bags and holsters instead", why);
-    for (size_t i = 0; i < g_plan.size(); ++i) if (stageOf(g_plan[i].part) == 3) g_state[i] = 2;
-    for (size_t k = g_made.size(); k-- > 0;) if (stageOf(g_plan[size_t(g_made[k].piece)].part) == 3) gone(g_made[k].o), g_made.erase(g_made.begin() + long(k));
-    for (PropWant& w : g_want) if (w.stage == 3) game::releaseModel(w.key), w.bad = true;
-    for (const int g : {kBags, kPouches}) {
-        const Model& m = kGoods[g];
-        g_plan.push_back({good(g), v3(-kShopX + (g == kBags ? 1.05f : -1.05f), kPanelY + (m.hi.y - m.lo.y) / 2 + 0.01f, 2.45f - (m.hi.z - m.lo.z) / 2), v3(0, 0, 180), kPlain, false});
+// Lent pieces the game took away while you were far: made again, as soon as you are within 45 m again, where they are still too small to be seen coming.
+constexpr float kBackWithin = kFloats ? 33.f : 45.f;  // up there the game takes the small ones from 35 m on: put back out there they would go again at once
+int g_goneAll = 0;  // the lab: so many had gone
+void watchTick(double now) {
+    static double s_next = 0;
+    static size_t s_at = 0;
+    if (now < s_next && s_next - now < 2.0) return;
+    s_next = now + 0.1;
+    const Vector3 you = toRoom(game::coords(game::me()));
+    if (you.z > 12.f || !inHall(you) || g_made.empty()) return;
+    int n = 0;
+    std::string what;
+    for (size_t k = 0; k < (kFloats ? 240 : 60) && !g_made.empty(); ++k) {
+        s_at = s_at >= g_made.size() ? 0 : s_at;
+        Made& m = g_made[s_at];
+        if (game::exists(m.o) || game::dist(g_plan[size_t(m.piece)].mid, you) > kBackWithin) { ++s_at; continue; }
+        g_state[size_t(m.piece)] = 0, ++n;
+        if (game::dist(g_plan[size_t(m.piece)].mid, you) < (kFloats ? 20.f : 45.f) && (!kOwn || scriptRoom(40)) && g_taken.size() < 40 && std::find(g_taken.begin(), g_taken.end(), m.piece) == g_taken.end()) g_taken.push_back(m.piece), what += util::fmt(" %s %.0f m;", model(g_plan[size_t(m.piece)].part).name, game::dist(g_plan[size_t(m.piece)].mid, you));
+        m = g_made.back(), g_made.pop_back();
     }
-    wantAll();
+    g_goneAll += n, g_afterGone += n;
+    if (n) g_restDone = false, g_from = now, util::log("skybase: %d pieces had gone and are put back:%s", n, what.c_str());
 }
-int gunOf(size_t piece) { const int p = g_plan[piece].part; return stageOf(p) == 3 ? (p - kGunsFrom) / kGunParts : -1; }
-bool wholeGun(int gun, std::string* missing = nullptr) {
-    bool all = !g_noGun[gun];
-    for (int k = 0; k < kGunParts; ++k) if (hung(kGuns[gun][k])) if (const PropWant* q = wantOf(kGunsFrom + gun * kGunParts + k); !q || !q->in || q->bad) { all = false; if (missing) *missing += util::fmt(" %s", kGuns[gun][k].m.name); }
-    return all;
-}
-void dropGun(int gun, const char* why) {  // off the wall again, wherever it hangs; another one takes its place
-    if (std::exchange(g_noGun[gun], true)) return;
-    util::log("skybase: %s for the wall: %s", kGunNames[gun], why);
-    for (size_t k = g_made.size(); k-- > 0;) if (gunOf(size_t(g_made[k].piece)) == gun) gone(g_made[k].o), g_made.erase(g_made.begin() + long(k));
-    for (size_t i = 0; i < g_plan.size(); ++i) if (gunOf(i) == gun) g_state[i] = 2;
-    if (g_armourer.done) refill();
-}
-void refill() {  // every place whose gun didn't come gets one that did
-    int next = -1, good_ = 0;
-    for (int g = 0; g < kGunCount; ++g) good_ += wholeGun(g);
-    if (!good_) { if (!g_plainGuns) plainGuns("none of them came"); return; }
-    for (int at = 0; at < kGunCount; ++at) if (g_noGun[g_place[at]]) {
-        do next = (next + 1) % kGunCount; while (!wholeGun(next));
-        util::log("skybase: place %d on the wall: %s instead of %s", at + 1, kGunNames[next], kGunNames[g_place[at]]);
-        g_place[at] = next, hangGun(next, at);
-    }
-    g_state.resize(g_plan.size(), 0);
-}
-void gunTick(double now) {  // one gun after the other, 6 s at most each
-    Armourer& a = g_armourer;
-    if (a.done || a.busy || g_plainGuns) return;
-    if (a.gun >= 0) {
-        std::string missing;
-        const bool in = wholeGun(a.gun, &missing);
-        if (!in && !g_noGun[a.gun] && now - a.since < 6.0) return;
-        if (in) util::log("skybase: %s for the wall: all of it in after %.1f s", kGunNames[a.gun], now - a.since);
-        else dropGun(a.gun, util::fmt("not in after 6 s:%s", missing.c_str()).c_str());
-    }
-    if (++a.gun >= kGunCount) {
-        a.done = true;
-        if (a.p.valid()) gone(a.p), a.p = Ped{};
-        refill();
+void zoneTick(double now) {
+    static double s_next = 0;
+    if (now < s_next && s_next - now < 1.0) return;
+    s_next = now + 0.15;
+    if (kOwn) {  // some stayed out for want of places: tried again until all stand
+        static double s_try = 0;
+        if (!g_full || !g_arrived || g_state.size() != g_plan.size() || !g_making.empty() || (now < s_try && s_try - now < 3.0)) return;
+        s_try = now + 2.0;
+        if (!scriptRoom(3)) return;
+        g_full = false;
+        int n = 0;
+        for (size_t i = 0; i < g_plan.size(); ++i) if (g_state[i] == 2 && !g_want[size_t(g_wantOf[i])].bad) g_state[i] = 0, ++n;
+        if (n) g_restDone = false, g_from = now, util::log("skybase: room again: %d pieces that had stayed out come now", n);
         return;
     }
-    a.since = now;
-    if (wholeGun(a.gun)) return;
-    a.busy = true, a.epoch = g_epoch;
-    if (!jobs::post("A gun for the wall", [] { armJob(); })) a.busy = false;
-}
-void armJob() {  // worker fiber: the next gun into their hands
-    Armourer& a = g_armourer;
-    const int epoch = g_epoch, gun = a.gun;
-    const auto here = [&] { return epoch == g_epoch && a.epoch == g_epoch && g_on && !g_going && !g_leaving && !flying(); };
-    bool given = false, held = false;
-    if (here()) {
-        Ped p = a.p;
-        if (!p.valid() || !game::exists(p)) {
-            p = Ped{};
-            if (standAt("s_m_x_aa_ammunationcity_00", v3(-kShopX, -kHalfY - 2.5f, 1.02f), 0.f, &p)) {
-                ENTITY::FREEZE_ENTITY_POSITION(p, TRUE), ENTITY::SET_ENTITY_COLLISION(p, FALSE, FALSE, FALSE);
-                if (here()) a.p = p;
-                else gone(p), p = Ped{};
-            }
-        } else weapons::clearGuns(p);
-        if (p.valid() && here()) given = weapons::giveTo(p, kGunIs[gun]), held = given && here() && weapons::equip(p, kGunIs[gun]);
-        util::log("skybase: %s for the wall: somebody %d, given %d, in the hands %d", kGunNames[gun], p.valid(), given, held);
+    if (g_state.size() != g_plan.size()) return;
+    const Vector3 you = toRoom(game::coords(game::me())), eye = toRoom(CAM::GET_FINAL_RENDERED_CAM_COORD());
+    const float a = g_zNear ? -4.f : -3.f, w = g_zNear ? 4.8f : 4.0f, b = g_zIn ? -6.5f : -5.5f, c = g_zIn ? 5.2f : 4.4f;
+    g_zNear = byGuns(you, a, w) || byGuns(eye, a, w), g_zIn = byGuns(eye, b, c);
+    if (!kRealHall) g_zUp = you.z > (g_zUp ? 6.9f : 7.3f) || eye.z > (g_zUp ? 8.2f : 8.6f) || eye.z < -1.5f || rimAway(eye) < (g_zUp ? 0.f : -0.5f);  // never by the picture slipping into a wall of the shops: the roof then took the places of the goods
+    if (!kRealHall && g_full) {  // some stayed out for want of places: there is room again, so they come after all
+        static double s_again = 0;
+        if ((now > s_again || s_again - now > 10.0) && g_toTake.empty() && g_making.empty() && scriptRoom(100)) {
+            s_again = now + 5.0, g_full = false;
+            int n = 0;
+            for (size_t i = 0; i < g_plan.size(); ++i) if (g_state[i] == 2 && !g_want[size_t(g_wantOf[i])].bad) g_state[i] = zoneOut(g_plan[i]) ? 4 : 0, ++n;
+            if (n) g_restDone = false, g_from = now, util::log("skybase: room again: %d pieces that had stayed out come now", n);
+        }
+    }  // before the weapon shop the stone wall hides the other's goods already
+    if (!kRealHall) g_zOff = you.z > (g_zOff ? 6.9f : 7.3f) || eye.z > 9.5f || eye.z < -2.5f || rimAway(eye) < (g_zOff ? -2.f : -3.f);
+    bool more = false, gaveUp = false, parts = false;
+    if (!g_zNear) for (size_t i = 0; i < g_plan.size() && !parts; ++i) parts = g_plan[i].zone == 1 && (g_state[i] == 1 || g_state[i] == 3);  // these go before the clothes come back
+    for (size_t i = 0; i < g_plan.size(); ++i) {
+        const bool out = zoneOut(g_plan[i]);
+        if (!out && g_state[i] == 4) { if (!(parts && (g_plan[i].zone == 4 || g_plan[i].zone == 3))) g_state[i] = 0, more = true; }
+        else if (out && !g_state[i]) g_state[i] = 4;
+        gaveUp = gaveUp || (!out && g_plan[i].zone == 1 && g_state[i] == 2);
     }
-    a.since = util::now(), a.busy = false;
-}
-void restJob() {  // worker fiber, half a second at most: nothing else has to wait for it
-    const int epoch = g_epoch;
-    for (const double end = util::now() + 0.5; util::now() < end && epoch == g_epoch && g_on && !g_going && !g_leaving && !flying();) {
-        int i = nextReady(2);
-        const bool gun = i < 0;
-        if (gun) i = nextReady(3);
-        if (i < 0) break;
-        const int which = gun ? (g_plan[size_t(i)].part - kGunsFrom) / kGunParts : 0;
-        const double t0 = util::now();
-        if (make(i) || epoch != g_epoch || !gun || g_plainGuns) continue;
-        if (util::now() - t0 > 5.0) plainGuns("one part held everything up");  // the others would too
-        else dropGun(which, "a part was not made");
+    if (more) g_restDone = false, g_from = now;
+    const bool swap = g_restDone && g_making.empty();  // the guns: first what comes, then what goes
+    for (size_t k = 0; k < g_made.size();) {
+        const Piece& p = g_plan[size_t(g_made[k].piece)];
+        if (!zoneOut(p) || (p.zone != 4 && p.zone != 3 && !swap && !g_zOff) || (p.zone == 2 && gaveUp)) { ++k; continue; }
+        takeAway(g_made[k]), g_state[size_t(g_made[k].piece)] = 4;
+        g_made[k] = g_made.back(), g_made.pop_back();
     }
-    g_restJob = false;
 }
 void laterTick(double now) {  // you are there: what was not in time
-    static double s_next = 0;
-    static int s_said = -1;
-    if (g_restDone) s_said = -1;
-    if (g_restDone || g_restJob || (now < s_next && s_next - now < 2.0)) return;
-    s_next = now + 0.2;
-    askFor(3, now);
+    zoneTick(now);
+    if (g_restDone) { watchTick(now); return; }
+    askFor(2, now), makerTick(2, now), makerSaid(now);
     const double t = now - g_from;
-    int guns = 0;  // how many of the wall's models are in
-    for (const PropWant& w : g_want) guns += w.stage == 3 && w.in;
-    if (guns != s_said && (guns == 0 || allIn(3))) s_said = guns, util::log("skybase: %d gun parts for the wall in after %.1f s", guns, t);
-    if (allIn(2) || t > 12.0) gunTick(now);
-    if (nextReady(2) >= 0 || nextReady(3) >= 0) {
-        if (jobs::queued()) return;  // only what is waiting: the job that runs now may be a long one, and this one simply comes after it
-        g_restJob = true;
-        if (!jobs::post("The rest of the skybase", [] { restJob(); })) g_restJob = false;
-        return;
-    }
-    bool open_ = false;
-    for (const char c : g_state) open_ = open_ || !c;
-    if ((open_ && t < 75.0) || (!g_armourer.done && !g_plainGuns && t < 75.0)) return;
+    if ((open_(2) && now - std::max(g_from, g_lastPlaced) < 15.0) || !g_making.empty() || !g_lending.empty()) return;
     const std::string out = leftOut();
-    util::log("skybase: all in after %.1f s: %zu of %zu pieces; left out:%s", t, g_made.size(), g_plan.size(), out.empty() ? " nothing" : out.c_str());
-    if (g_armourer.p.valid()) gone(g_armourer.p), g_armourer.p = Ped{};
-    g_armourer.done = true;
-    letModelsGo();
+    util::log("skybase: all in after %.1f s: %zu of %d pieces, the worst %.3f m off; left out:%s", t, g_made.size(), wantedNow(), g_worst, out.empty() ? " nothing" : out.c_str());
+    poolSaid("all in");
+    letModelsGo(false);
     g_restDone = true;
 }
+bool roofIn() {  // every slab of the roof is there
+    if (kRealHall || kOwn) return true;
+    if (!g_zUp || g_state.size() != g_plan.size()) return false;
+    for (size_t i = 0; i < g_plan.size(); ++i) if (g_plan[i].zone == kZoneUp && g_plan[i].solid && g_state[i] != 1) return false;
+    return true;
+}
 int piecesThere() { int n = 0; for (const Made& m : g_made) n += game::exists(m.o); return n; }
-bool floorAt(float x, float y, float* z) {  // the floor's height there, in the room's own measure
+bool floorAt(float x, float y, float* z, float on = 0.f) {  // the floor's height there, in the hall's measure; on: which floor
     Entity skip = game::me();
-    float from = 1.5f;
+    float from = on + 1.5f;
     for (int i = 0; i < 4; ++i) {
         Vector3 at;
         Entity what;
-        if (game::ray(toWorld(v3(x, y, from)), toWorld(v3(x, y, -1.f)), skip, false, &at, &what) != 1) return false;
+        if (game::ray(toWorld(v3(x, y, from)), toWorld(v3(x, y, on - 1.f)), skip, false, &at, &what) != 1) return false;
         if (what.valid() && yes(ENTITY::IS_ENTITY_A_PED(what))) { skip = what, from = at.z - g_base.z + 0.02f; continue; }
         *z = at.z - g_base.z;
         return true;

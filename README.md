@@ -15,6 +15,10 @@ Made for the controller: Xbox, PlayStation and Switch. Keyboard too.</p>
 
 <table>
 <tr>
+<td width="50%" valign="top"><img src="docs/pics/skybase.jpg" alt="Skybase"><br><b>Skybase</b><br>Your own base high over Vice Beach, with seven custom cars and a ramp to launch them.</td>
+<td width="50%" valign="top"><img src="docs/pics/skybase-lounge.jpg" alt="The Skybase lounge"><br><b>The lounge upstairs</b><br>Bar, pool table, jukebox, a TV with games, and guests.</td>
+</tr>
+<tr>
 <td width="50%" valign="top"><img src="docs/pics/zombie-survival.jpg" alt="Zombie City Survival"><br><b>Zombie City Survival</b><br>Wave after wave in the zombie city. Earn points, buy guns on the street.</td>
 <td width="50%" valign="top"><img src="docs/pics/ufo.jpg" alt="Fly a UFO"><br><b>Fly a UFO</b><br>A beam that lifts cars and people, and it is fast.</td>
 </tr>
@@ -32,7 +36,7 @@ Made for the controller: Xbox, PlayStation and Switch. Keyboard too.</p>
 </tr>
 </table>
 
-Also in there: Zombie World, the Skybase, jetpack, tornado, 1,424 animations, 327 vehicles, My Garage with your saved cars in 3D, stance and drifting, radio on foot, and Unlock Everything. The [full list](#features) is below.
+Also in there: Zombie World, jetpack, tornado, 1,424 animations, 327 vehicles, My Garage with your saved cars in 3D, stance and drifting, radio on foot, and Unlock Everything. The [full list](#features) is below.
 
 ## Install
 
@@ -87,11 +91,13 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 | Back | Backspace | B (Circle) |
 | Search everything | / | Search All |
 
-## New in 0.5
+## New in 0.6
 
-- **Zombie City Survival:** wave after wave in the zombie city, with points, shops on the street and a best run for each difficulty
-- **Skybase:** a lounge high over the bay with a free gun shop, a free clothes shop, a locker, an ammo crate and parachutes
-- **Quieter zombies:** they no longer talk like people
+- **A new Skybase:** two storeys, a gun shop, a clothes shop, a barber and a tattooist with real clerks and the game's own store screens, all free
+- **Seven custom cars** to drive off the ramp, and **seven portals** to places all over the map
+- **A lounge upstairs:** bar, pool table, jukebox and a TV with games. A helicopter waits on the roof
+- **It stays in the sky** when you jump, drive or fly off
+- **Best runs and scores** are kept again in Zombie City Survival and four other modes
 
 Everything else that changed is in the [changelog](CHANGELOG.md).
 
@@ -106,7 +112,7 @@ Everything else that changed is in the [changelog](CHANGELOG.md).
 - **Zombie World:** a dead city in thick fog, with hardly a lamp on. Zombies shuffle about and come for you once they see or hear you, now and then a horde passes, and a survivor may join you. The whole menu still works. Missions, events and saves wait until you end it
 - **Zombie City:** the city from the game's own zombie arcade game, at night and in the fog. Arrive in the streets, in a garage or on a roof, alone or with Zombie World on
 - **Zombie City Survival:** hold out as long as you can. You start with a pistol, earn points and buy guns, armour and ammo from shops on the street. The menu's help is off during a run, and your guns, settings and place come back after it
-- **Skybase:** every gun with its versions, kits and bundles, clothes with masks and matching sets to try on, all free. Put guns and looks in the locker, fill up at the ammo crate, and jump off with a parachute
+- **Skybase:** a two-storey base over Vice Beach. Gun shop, clothes shop, barber and tattooist with the game's own screens, all free. Seven custom cars and a ramp, seven portals, a gun locker, parachutes, a helicopter, and a lounge with a bar, pool and a jukebox
 - **Easter Eggs:** teleports to over 150 secrets, with a hint and the chapter you need
 - **Malibu Club:** walk into the hidden 2002 club without doing the puzzle
 - **Replay & Ghost:** rewind, replay your last seconds, race your own best lap

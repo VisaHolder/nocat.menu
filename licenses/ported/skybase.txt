@@ -2,3 +2,4 @@ Skybase
 - The names of the game's props were looked up in ViceHook's spawn list (menu/spawnlist.h, MIT licence). No code of it is used here.
 - The props' sizes were read with vicerpf (MIT licence), a tool only; nothing of it is in the menu, and none of the game's files are.
 - Going there and back, the car and the black screen are our own, from the zombie city (ported_zplace.cpp).
+- The jukebox reads a station's name the way gta6-radio-wheel by qub3d2 does (MIT licence, commit 4e69d6d); its licence is in credits_radio.txt. The three console games and the pool game are our own.

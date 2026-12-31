@@ -6,6 +6,7 @@
 #include <string>
 extern "C" int nocatAll(int kind, Entity* out, int cap);  // pools.cpp
 namespace nocat::extrasn2 { bool flyingUfo(); }
+namespace nocat::skybase { bool showCar(const Vehicle& v); }
 namespace nativeWardrobe { bool nocatShopUp(); }
 namespace ui { void hudPrompt(const std::string& keys, const std::string& what); }
 namespace nocat::nearcar {
@@ -63,7 +64,7 @@ void tick(double now) {
             float best = 4.f;
             v = Vehicle{};
             for (int i = 0; i < n; ++i) {
-                if (!game::exists(all[i])) continue;
+                if (!game::exists(all[i]) || skybase::showCar(all[i])) continue;
                 const float d = game::dist(game::coords(all[i]), c);
                 if (d < best && !PED::IS_PED_IN_ANY_VEHICLE(me, TRUE, FALSE, FALSE)) best = d, v = all[i];
             }

@@ -5,6 +5,7 @@
 //   ported_survive_map.inl      where you can walk, where they appear, where the shops stand
 //   ported_survive_dead.inl     the zombies
 //   ported_survive_shop.inl     what you buy and what they drop
+//   ported_survive_prompt.inl  the game's own button prompt with our words, for the skybase too
 //   ported_survive_light.inl    where the city's own lamps burn
 //   ported_survive_clean.inl    the menu's own help goes off for the run and comes back
 // The city, its night and the way back are zplace.h's, the walks and blows zattack.h's. The game's own arcade game isn't used: neither its script nor its
@@ -15,11 +16,16 @@
 #include "zplace.h"
 #include "zattack.h"
 #include "ported_zworld.h"
+#include "ported_survive_prompt.h"
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -61,6 +67,7 @@ void noPolice(const Ped& me);
 void policeBack();
 int page(const char* title);
 }
+#include "ported_survive_prompt.inl"
 
 namespace nocat::ported_survive {
 namespace {
@@ -72,7 +79,7 @@ enum State { kOff, kLoading, kCalm, kWave, kDown, kOver, kAgain, kLeaving, kLost
 State g_state = kOff;
 uint32_t g_epoch = 0;     // goes up at every start and end: a job from before stops
 bool g_testing = false;   // lab builds: no best run from a test
-bool g_cancel = false, g_wanted = false, g_home = false, g_busy = false, g_buying = false, g_clearing = false, g_padKept = false, g_mustLift = false, g_windUsed = false;
+bool g_cancel = false, g_wanted = false, g_home = false, g_busy = false, g_buying = false, g_clearing = false, g_padKept = false, g_mustLift = false, g_windUsed = false, g_gameDraws = false;
 int g_level = 0, g_startAt = 0;  // the two rows
 int g_wave = 0, g_queue = 0, g_heavies = 0, g_points = 0, g_rounds = 0, g_near = -1, g_dropped = 0, g_sinceDrop = 0, g_fails = 0, g_made = 0, g_moved = 0, g_led = 0;
 double g_nextWave = 0, g_spawnNext = 0, g_began = 0, g_overAt = 0, g_downAt = 0, g_blowAt = 0, g_spinFrom = 0, g_was = 0, g_lostAt = 0;
@@ -163,6 +170,7 @@ bool keyDown(Key k) {
     util::Pad p{};
     static const WORD bits[] = {0x4000, 0x1000, 0x2000};
     if (util::padFollow(&p) && (p.buttons & bits[k])) return true;  // by where the button is, whatever the pad calls it
+    if (k == kBuy && gameprompt::key()) return true;
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
     if (pid != GetCurrentProcessId()) return false;
@@ -681,6 +689,7 @@ bool refusesKey(int key) {
 }
 void tick(double now) {
     labels();
+    gameprompt::tick(now);
     if (g_state == kOff) {
         recoverTick(now);
         if (g_hushOff > 0 && now >= g_hushOff) starsBack();
@@ -717,7 +726,7 @@ void unload() {  // at once, nothing may wait: the city is gone already (zplace)
     g_cover.on = false, g_wanted = g_home = false, g_state = kOff;
 }
 void install() {
-    util::onPluginUnload(&unload);
+    util::onPluginUnload(&unload), util::onPluginUnload(&gameprompt::gone);
     readStash();
     g_backNext = util::now() + 8.0;
     bestLoad();

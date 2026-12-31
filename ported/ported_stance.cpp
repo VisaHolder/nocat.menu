@@ -606,4 +606,11 @@ void off() {
     g_quiet = true;  // the file is kept: they come back after a restart, or once a slider is moved
     if (g_saveAt) { g_saveAt = 0; save(false); }
 }
+bool nocatShow(const Vehicle& v, const float (&wheels)[2][6]) {  // the skybase's show cars: never in the file, gone with the car
+    if (!game::exists(v) || !carModel(v)) return false;
+    Car* c = carOf(v);
+    if (!c) { Car n; n.v = v, n.key = "show"; g_cars.push_back(n); c = &g_cars.back(); }
+    memcpy(c->t.a, wheels, sizeof c->t.a);
+    return apply(*c, true, false);
+}
 }  // namespace nocat::ported_stance

@@ -8675,3 +8675,5 @@ int nocatKind(uint32_t id) { const CatItem* c = catalog(id); return c ? c->parts
 }  // namespace wardrobe
 
 
+namespace wardrobe { void nocatLookNoted(const char* what) { beforeStoryChange(what); } }
+

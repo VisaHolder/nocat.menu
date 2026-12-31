@@ -380,7 +380,7 @@ const std::vector<Layout>& layouts() {
                 "Clean Recording Hotkey", "Ghost Observer Hotkey"}},
     {"Photo Look", {"Photo Look", "Filter", "Filter Strength", "> Blur", "Blurred Background", "Focus on You", "Focus Distance", "Blur Amount", "Motion Blur", "> Light & Color", "Brightness", "Contrast", "Color", "Warmth", "Tint", "Shadows", "Highlights",
                 "Midtones", "> Lens", "Dark Corners", "Film Grain", "Glow", "Lens Flare", "Color Fringes", "Mirror Picture", "<", "Reset Photo Look"}},
-    {"Sandbox", {"Zombie World", "End Zombie World", "Zombie World Settings", "Zombie City Survival", "Survival Settings", "Zombie City", "Zombie City Arrival", "Skybase", "Back From the Jump", "> Powers & Guns", "Powers", "Guns", "Portal Gun", "Body & Ragdoll", "More Fun", "> Cars", "Crazy Cars", "Air & Water", "> City", "Sky & Disasters", "Crowd & Battles",
+    {"Sandbox", {"Zombie World", "End Zombie World", "Zombie World Settings", "Zombie City Survival", "Survival Settings", "Zombie City", "Zombie City Arrival", "Skybase", "Skybase Off", "Back From the Jump", "> Powers & Guns", "Powers", "Guns", "Portal Gun", "Body & Ragdoll", "More Fun", "> Cars", "Crazy Cars", "Air & Water", "> City", "Sky & Disasters", "Crowd & Battles",
                 "Street Chaos", "Chaos Mode", "> Games & Pets", "Game Modes", "Quick Games", "Pets"}},
     {"Powers", {"Hulk", "Super Strength", "Super Punch", "Super Punch Settings", "Dash", "Dash Settings", "Ground Slam", "Ground Slam Settings", "Explosive Landing",
                 "> Force & Fire", "Shockwave", "Shockwave Settings", "Force Field", "Force Field Settings", "Telekinesis: Grab / Throw", "Telekinesis Settings",

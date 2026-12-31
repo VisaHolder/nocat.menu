@@ -135,6 +135,9 @@ public:
 };
 
 // ---- the pad or the keyboard: which is in the hands ----
+// Not every key is somebody at the keyboard: Alt and Windows, the volume and media keys, Print Screen, and codes no keyboard sends (a program's own).
+constexpr bool handKey(int vk) { return vk != 0x12 && vk != 0x2C && !(vk >= 0x5B && vk <= 0x5D) && vk != 0xA4 && vk != 0xA5 && !(vk >= 0xA6 && vk <= 0xB7) && vk < 0xE8; }
+static_assert(handKey('E') && handKey(0x20) && !handKey(0xFC) && !handKey(0xAF));
 // A new press of any button or trigger, or a stick that is pushed, is the pad at once. A pad that lies there is not: a stick that rests off its middle, or
 // trembles there, has to move away from where it rests. A mouse button is the keyboard and mouse (keys are told by the menu's own key handler).
 class Hands {

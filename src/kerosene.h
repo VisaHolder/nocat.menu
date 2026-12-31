@@ -1347,3 +1347,17 @@ void writeSettings(util::Ini& ini);
 
 #include "workshop.h"  // the Workshop (0.13.5): wcrypto, json, net and workshop
 namespace vehicles { extern int g_labRepairs; extern bool g_labOldRepair; }  // the lab build only
+
+extern "C" {
+int nocatRefs(int* size);         // places in use in the game's table of references; -1: can't be read
+int nocatRefsRoom(int keep);      // how many more may be taken so that 1/keep of it stays free; -1: can't be read
+void nocatRefsBy(long out[5]);    // how many came with lists of people, vehicles, objects, pickups, the game's own nearby lists
+void nocatRefsNear(int before);
+void nocatRefsSaid(int kind);
+void nocatPlaces(int* right, int* wrong);
+bool nocatRefsWho(int all[3], int with[3]);
+int nocatObjectsWhere(const Vector3* at, int bands[6], int* cap);
+int nocatWorldAll(int kind, Entity* out, int cap);
+int nocatNearAll(int kind, const Vector3* at, float r, Entity* out, int cap);  // the nearest first; the far ones cost nothing
+}
+#define worldGetAll nocatWorldAll

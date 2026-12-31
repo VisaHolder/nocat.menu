@@ -563,9 +563,17 @@ Ped hereShown(double now) {
         g_doubleNext = now + 0.25;
         if (!(g_double == Ped{}) && !(g_double == g_fetched) && ENTITY::DOES_ENTITY_EXIST(g_double) && ENTITY::IS_ENTITY_VISIBLE(g_double) && game::dist(game::coords(g_double), game::coords(me)) < 5.f) return g_double;
         static Entity all[512];
-        const int n = (std::min)(512, worldGetAll(0, all, 512));
         const Hash model = ENTITY::GET_ENTITY_MODEL(me);
         const Vector3 at = game::coords(me);
+        static double s_wide = 0;
+        int n = nocatNearAll(0, &at, 8.f, all, 64);
+        const bool few = n >= 0;
+        if (few && now >= s_wide && (hereFlags() & 8) != 0 && g_fetched == Ped{}) {
+            bool one = false;
+            for (int i = 0; i < n && !one; ++i) one = !(all[i] == me) && ENTITY::DOES_ENTITY_EXIST(all[i]) && ENTITY::GET_ENTITY_MODEL(all[i]) == model;
+            if (!one) n = (std::min)(512, worldGetAll(0, all, 512)), s_wide = now + 2.0;
+        }
+        if (!few) n = (std::min)(512, worldGetAll(0, all, 512));
         Ped best{};
         float bestD = 5.f;
         Ped away{};
@@ -2316,7 +2324,8 @@ bool vccStart(uintptr_t image, ScriptContext script, uintptr_t ctl) {
     ENTITY::FREEZE_ENTITY_POSITION(v, TRUE);  // no rolling away meanwhile (a hill, a ledge)
     return true;
 }
-bool nocatShopUp() { return g_vcc != Vcc::Off || g_bCtl || g_again > 0; }  // one of the game's shop menus, opened by us
+int storeUp();
+bool nocatShopUp() { return g_vcc != Vcc::Off || g_bCtl || g_again > 0 || storeUp(); }  // one of the game's shop menus, opened by us
 void modShopHere() {
     jobs::post("Mod Shop Here", [] {
         const auto image = reinterpret_cast<uintptr_t>(getGameBase());
@@ -2627,4 +2636,9 @@ namespace nativeWardrobe {
 bool standFirst(Ped, void (*)()) { return false; }
 void open() { util::notify("Wardrobe Anywhere: unsupported game build"); }  // the simulator
 }  // namespace nativeWardrobe
+#endif
+
+#if defined(_WIN32) && defined(NOCAT_SEH)
+#include "../ported/ported_skybase_store.inl"
+#include "../ported/ported_skybase_looks_screen.inl"
 #endif

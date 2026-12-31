@@ -1537,7 +1537,11 @@ bool readablePtr(uint64_t p, size_t n) {
 template <typename Fill, typename Accept>
 bool scanManaged(Fill fill, Accept accept) {
     alignas(16) uint64_t buf[8] = {};
+    int size;
+    const int before = nocatRefs(&size);
+    if (before >= 0 && size - before < size / 4) { nocatRefsSaid(0); return true; }  // the list itself hands out references
     fill(reinterpret_cast<Any>(buf));
+    nocatRefsNear(before);
     uint64_t arr = buf[0];
     if (!readablePtr(arr, 0x30)) return false;
     const uint64_t* q = reinterpret_cast<const uint64_t*>(arr);
@@ -1568,13 +1572,17 @@ bool scanManaged(Fill fill, Accept accept) {
 // character while you are somebody else. They're left alone, unless the short list has them too.
 namespace {
 struct Seen { Entity e; Vector3 at; };
-struct Everyone { std::vector<Seen> seen; double at = -1e9, every = 0.25; bool said = false; } g_everyone[2];  // 0 peds, 1 vehicles
-const std::vector<Seen>& everyone(int kind) {
+struct Everyone { std::vector<Seen> seen; double at = -1e9, every = 0.25; bool said = false; float reach = 0; } g_everyone[2];  // 0 peds, 1 vehicles
+const std::vector<Seen>& everyone(int kind, float radius) {  // only so far as it is asked for: each one looked at keeps a place in a table of the game's
     Everyone& l = g_everyone[kind];
     const double now = util::now();
-    if (now >= l.at && now - l.at < l.every) return l.seen;
+    const float reach = std::max(60.f, radius + 40.f);
+    if (now >= l.at && now - l.at < l.every && l.reach >= reach) return l.seen;
     static Entity all[1024];
-    const int n = std::max(0, std::min(1024, nocatAll(kind, all, 1024)));
+    const Vector3 you = coords(me());
+    int n = nocatNearAll(kind, &you, reach, all, 1024);
+    if (n < 0) n = std::max(0, std::min(1024, nocatAll(kind, all, 1024)));
+    l.reach = reach;
     l.seen.clear();
     for (int i = 0; i < n; ++i)
         if (exists(all[i])) l.seen.push_back({all[i], coords(all[i])});
@@ -1602,7 +1610,7 @@ std::vector<Entity> nearby(int kind, float radius, int max, const Scan& scan, co
         if (d <= radius && fits(e) && (hiddenToo || ENTITY::IS_ENTITY_VISIBLE(e))) found.push_back({d, e});
     };
     const bool listed = scan([&](const Entity& e) { accept(e, true); });
-    const std::vector<Seen>& all = everyone(kind);
+    const std::vector<Seen>& all = everyone(kind, radius);
     if (!all.empty()) {
         const float reach = radius + movedSince(kind);
         for (const Seen& s : all)
@@ -1770,3 +1778,5 @@ void giveWeaponSet(const Ped& p, int index) {
 }
 
 }  // namespace game
+
+namespace game { void nocatObjectMade(const Object& o) { show(o); remember(o); } }

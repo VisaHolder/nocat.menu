@@ -686,6 +686,7 @@ bool saveApi(double now) {
     return g_holdFn != nullptr;
 }
 bool g_worldSave = false;  // Zombie World is on
+const char* g_worldSay = nullptr;  // somebody else holds them that way: what the pause menu says then
 int saveReason() {
     if (g_dontSave || g_worldSave) return kDontSave;  // before everything else: no save goes ahead
     if (game::transformed()) return g_holdModel ? kModel : kNoReason;  // a model: the lead's look isn't what's saved
@@ -726,7 +727,7 @@ void saveSeenTick(double now) {
 bool dontHold() {  // both holds, for the next ten minutes; what the game asked for meanwhile is dropped
     const uint32_t waiting = g_holdFn(kDontMs);
     g_holdMade = true;
-    const bool menu = g_pauseHoldFn(kDontMs, i18n::tr(g_worldSave ? "Not saved: Zombie World is on (nocat.menu)" : "Not saved: Don't Save is on (nocat.menu)").c_str()) != FALSE;
+    const bool menu = g_pauseHoldFn(kDontMs, i18n::tr(g_worldSay && !g_dontSave ? g_worldSay : g_worldSave ? "Not saved: Zombie World is on (nocat.menu)" : "Not saved: Don't Save is on (nocat.menu)").c_str()) != FALSE;
     if (waiting != 0xFFFFFFFFu && (waiting & 7)) {
         g_dropFn(waiting & 7);
         ++g_dontDropped;
@@ -955,7 +956,9 @@ const char* nocatDontSave(bool on) {
     return "";
 }
 // Zombie World's own hold. "" when it's done, or why not. Script thread.
+void nocatWorldSay(const char* text) { g_worldSay = text; }  // before nocatWorldSave(true); nullptr: Zombie World's own words
 const char* nocatWorldSave(bool on) {
+    if (!on) g_worldSay = nullptr;
     if (on == g_worldSave) return "";
     if (on) {
         if (!g_dontSave) {

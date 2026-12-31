@@ -2,19 +2,38 @@
 // zombie city handles them (ported_zplace.cpp, ours).
 // The black screen is the game's own fade, one for each name that asks for it: only the one who asked can take it back. So ours always goes again
 // (at the latest by tick), and another's, as the game's at the hospital, is waited for and never cut short (Down).
+extern double g_from;  // ported_skybase_room.inl: when the room was begun
 struct Fade {
     static constexpr uint32_t kOurs = 0x5B3C1E47u;
     bool wanted = false, told = false;
     double since = 0, beat = 0, gone = 0, next = 0, last = 0;  // beat: the job behind it was still at work; last: how long the latest one took
     void light(int ms) { CAM::_0x4CEEDCC24AA10604(int(kOurs), ms, 0); }
     void out() { if (!std::exchange(wanted, true)) since = beat = util::now(), gone = 0, CAM::_0xF9D89F596FC8A650(int(kOurs), 350, 0, 0, 0, FALSE, 0, 0); }
+    double lifts = 0;  // since when our own black goes away again
+    bool veil = false;
+    double covered = 0;  // ours is drawn since then, the game's still there too: the overlay needs a moment to show
+    void cover() { if (wanted && !std::exchange(veil, true)) lifts = 0, covered = util::now(); }  // the game's picture again, under a black of our own: behind its own black the game finishes no props
+    void draw(double now) {
+        if (!veil) return;
+        if (covered > 0 && now - covered > 0.3) covered = 0, wanted ? light(0) : void();
+        if (!wanted && !lifts) lifts = now;
+        const double a = lifts > 0 ? 1.0 - (now - lifts) / 0.6 : 1.0;
+        if (a <= 0) { veil = false, lifts = 0; return; }
+        ui::rect(0, 0, 1, 1, uint32_t(255 * a));
+    }
     void in() {
         if (!std::exchange(wanted, false)) return;
-        light(600);
+        light(600), covered = 0;
         gone = util::now(), next = gone + 1.5, last = gone - since, told = false;
         util::log("skybase: the screen was black for %.1f s", last);
     }
+    double ticked = 0;
     void tick(double now) {
+        if (const double stood = now - std::exchange(ticked, now); wanted && stood > 1.0 && stood < 3600.0) {  // the pause menu: nothing of ours ran, so none of our clocks did
+            since += stood, beat += stood, g_from += stood;
+            util::log("skybase: everything stood still for %.1f s behind the black: not counted", stood);
+        }
+        draw(now);
         if (wanted && (now - beat > 6.0 || now - since > 40.0)) util::log("skybase: the screen was black too long (%.1f s, last sign of work %.1f s ago): the picture again, and stopped", now - since, std::max(0.0, now - beat)), g_cancel = true, in();
         if (wanted || gone <= 0 || now < next) return;
         next = now + 2.0;
@@ -80,7 +99,7 @@ void carToPlace() {  // still frozen: its ground may not be there yet
     if (!std::exchange(g_carAlong, false) || !game::exists(g_car)) return;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_car, g_carAt, FALSE, FALSE, FALSE, -1.0f);
     ENTITY::SET_ENTITY_ROTATION(g_car, g_carTurn, 2, TRUE);
-    g_thaw = {g_car, g_carAt, g_carKey};
+    g_thaw = {g_car, g_carAt, g_carKey, g_carHeading, g_carIs};
 }
 // What differs between two notes of a car. The nitrous part is not his: Unlimited Nitrous puts it on as you sit in it and takes it off as you get out.
 std::string partsDiffer(const std::string& was, const std::string& is) {
@@ -124,6 +143,18 @@ Vehicle carThere(const Vector3& at, uint64_t key) {  // the same car under a new
     for (const Vehicle& v : game::nearbyVehicles(60.f, 64)) if (game::modelOf(v) == key && game::dist(game::coords(v), at) < 3.f) return v;
     return Vehicle{};
 }
+void showSwap(const Vehicle& old, const Vehicle& now);  // ported_skybase_cars.inl
+// A car we made is nobody's stolen car: no tracker (a part some factory presets bring, trackers.cpp), no alarm, no key asked for. Its looks stay. Also when the
+// menu's own No Trackers is off: that one is for cars you spawn. It does not become yours by this: nothing here is about owning.
+void carClean(const Vehicle& v, const char* name) {
+    if (!v.valid() || !game::exists(v)) return;
+    VEHICLE::SET_VEHICLE_IS_STOLEN(v, FALSE);
+    VEHICLE::SET_VEHICLE_ALARM(v, FALSE);
+    if (vnokey::supported()) vnokey::unlock(v);
+    const bool was = std::exchange(vtrackers::enabled(), true);
+    vtrackers::watch(v, true, name);  // off now, looked for again after 1.5 and 5 s
+    vtrackers::enabled() = was;
+}
 void carHome() {  // at home again, behind the black: your car stands where you left it, as you left it. Worker fiber
     if (!g_car.valid()) return;
     Vehicle same{};
@@ -137,6 +168,7 @@ void carHome() {  // at home again, behind the black: your car stands where you 
         const bool other = !(same == g_car);
         if (other) {  // the menu goes on with it as the car it made
             for (Entity& e : const_cast<std::vector<Entity>&>(game::nocatMade())) if (e == g_car) e = same;
+            showSwap(g_car, same);
             g_car = same, g_carHeld = false;
         }
         std::string differs = partsDiffer(g_carIs, vsaved::nocatNote(same));
@@ -156,7 +188,7 @@ void carHome() {  // at home again, behind the black: your car stands where you 
     Vehicle v;
     const bool ok = game::loadModel(g_carKey, 4000) && game::createVehicle(g_carKey, g_carAt, g_carHeading, &v) && game::exists(v);
     game::releaseModel(g_carKey);
-    if (ok) vsaved::nocatFit(v, g_carIs), g_car = v, g_carHeld = false;
+    if (ok) vsaved::nocatFit(v, g_carIs), showSwap(g_car, v), g_car = v, g_carHeld = false;
     util::log("skybase: the game had taken your car away: %s", ok ? "it stands there again, built from what it was" : "it could not be made again");
     if (!ok) util::notify("Your car is gone");
 }

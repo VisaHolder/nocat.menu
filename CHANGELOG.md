@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6 - 31 December 2026
+
+**The new Skybase**
+- A two-storey base of its own, high over Vice Beach. You find it on Fun.
+- Gun shop, clothes shop, barber and tattooist with real clerks. The game's own store screens open, and everything is free. A gun you never owned counts on the game's 100 % page, as it does from the menu's weapon page.
+- Seven custom cars you can drive off the ramp, with a booster at the end.
+- Seven portals to Port Gellhorn, Mount Kalaga, Vice Beach, Key Lento, Downtown, Ambrosia and Grassrivers.
+- Upstairs: a bar with a bartender and guests, a pool table, a jukebox that plays the radio stations, and a TV with games.
+- Gun locker with the game's own weapon locker, an ammo crate and parachutes. A helicopter waits on the roof.
+- All spots use the game's own button prompts.
+- The base stays in the sky when you jump, drive or fly off, and when you take a portal. Leave Skybase in the menu takes it down. It also makes room by itself near missions, in shops and scenes, and when you are far away, and comes back afterwards.
+- Good to know: the game saves nothing while you are up there. After the barber, nails or tattoos, parts of the building can be missing for 10 to 15 seconds. A few full outfits don't show all their pieces yet.
+
+**Fixed**
+- Best runs and scores are kept again in Zombie City Survival, Speed Bomb, Get Hit by Cars, Whole City Hates You and Fist Fights.
+
 ## 0.5 - 29 December 2026
 
 **New on Fun**

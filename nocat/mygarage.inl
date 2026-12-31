@@ -5,6 +5,7 @@ namespace items { std::string label(uint32_t h); }
 namespace wardrobe { std::string itemLabel(uint32_t id); }
 namespace wallet { int takeCar(const Ped& who, const uint64_t guid[2], uint32_t slot, uint32_t is); }
 namespace nocat::extrasn2 { bool flyingUfo(); }
+namespace nocat::skybase { bool showCar(const Vehicle& v); }
 namespace nocat::extrasv { void nocatBring(const Vehicle& v); bool nocatModelNear(const Vector3& at, uint64_t key, float within); }
 namespace vehicles { bool drivetrainSupported(uint64_t model); }
 namespace vshop { void nocatExactly(const Vehicle& v, const std::vector<uint32_t>& parts); std::vector<uint32_t> nocatAll(uint32_t slot); std::string nocatColourName(uint32_t part); std::string partName(uint32_t item); }
@@ -41,6 +42,7 @@ bool isUfo(const Vehicle& v) { return nocat::extrasn2::flyingUfo() && v == game:
 void store(int slot, const std::string& name, bool made) {
     const Vehicle v = game::vehicle();
     if (isUfo(v)) return util::notify("The UFO can't be saved");
+    if (nocat::skybase::showCar(v)) return util::notify("The Skybase's cars can't be saved: there is a new one up there each time");
     if (!game::exists(v)) return util::notify("Get in the car first");
     Saved s;
     std::string why;

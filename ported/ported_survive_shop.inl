@@ -130,12 +130,20 @@ void shopTick(double now, const Ped& me) {
         }
         if (best != g_near) g_near = best, g_held = 0.f, g_mustLift = true;
     }
-    if (g_near < 0 || g_near >= int(g_places.size()) || ui::isOpen() || whyNot(g_places[size_t(g_near)])) { g_held = 0.f; if (std::exchange(g_padKept, false)) pads::nocatWorldPad(0); g_mustLift = g_mustLift || g_near >= 0; if (!keyDown(kBuy)) g_mustLift = false; return; }
+    if (g_near < 0 || g_near >= int(g_places.size()) || ui::isOpen() || whyNot(g_places[size_t(g_near)])) { gameprompt::gone(), g_gameDraws = false; g_held = 0.f; if (std::exchange(g_padKept, false)) pads::nocatWorldPad(0); g_mustLift = g_mustLift || g_near >= 0; if (!keyDown(kBuy)) g_mustLift = false; return; }
     g_padKept = true;
     pads::nocatWorldPad(0x4000u), pads::blockKey('E');  // here the button buys and does nothing else
     const bool down = keyDown(kBuy);
-    if (!down) { g_held = 0.f, g_mustLift = false; return; }
-    if (g_mustLift) return;
+    if (!down) g_mustLift = false;
+    const gameprompt::Answer game_ = gameprompt::hold(now, "Buy for " + priceText(g_places[size_t(g_near)]), down && !g_mustLift, 0.45f);  // the game's own, where it is there
+    g_gameDraws = game_ != gameprompt::kOurs;
+    if (g_gameDraws) {
+        g_held = 0.f;
+        if (game_ == gameprompt::kDone) g_mustLift = true, buy(g_near);
+        return;
+    }
+    if (!down) g_held = 0.f;
+    if (!down || g_mustLift) return;
     g_held += float(std::clamp(now - g_was, 0.0, 0.1)) / 0.45f;
     if (g_held < 1.f) return;
     g_held = 0.f, g_mustLift = true;

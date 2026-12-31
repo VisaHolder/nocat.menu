@@ -509,6 +509,15 @@ std::function<void()> needsBuild(bool* b, const char* what) {
 }
 }  // namespace
 
+bool nocatSign(const Vehicle& v, const char* text) {  // the plate of a car you aren't in (the skybase's show cars): not kept, it goes with the car
+    PlateAt p;
+    char now[9] = {};
+    uint8_t flag = 0;
+    if (!plateOf(v, &p) || !writePlate(p.plate, text) || !showPlate(p.owner, p.plate) || !plateSays(p, now) || !get(p.parts + 0x510, &flag)) return false;
+    uint64_t note = 0;
+    std::copy(now, now + 8, reinterpret_cast<char*>(&note));
+    return put(p.parts + 0x508, note) && put(p.parts + 0x510, uint8_t(flag | 1));
+}
 int buildVisionMenu() {
     const int near_ = ui::create("Interiors Near You", "nocat_interiors");
     ui::get(near_).noSearch = true;  // it looks through the whole map: only when you open it
