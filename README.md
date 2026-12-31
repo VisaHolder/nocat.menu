@@ -1,32 +1,56 @@
 <p align="center">
-  <img src="docs/pics/banner.png" alt="nocat." width="70%">
+  <img src="docs/pics/banner.png" alt="nocat." width="100%">
 </p>
 
-<p align="center"><b>A free, open-source story mode menu for GTA VI.</b></p>
+<p align="center"><b>A free, open-source story mode menu for GTA VI.</b><br>
+Made for the controller: Xbox, PlayStation and Switch. Keyboard too.</p>
 
-<p align="center">
-  <a href="https://github.com/VisaHolder/nocat.menu/releases/latest"><b>Download</b></a> ·
-  <a href="#install">Install</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#keys">Keys</a>
-</p>
+<h3 align="center"><a href="https://github.com/VisaHolder/nocat.menu/releases/latest">Download</a> &nbsp; <a href="#install">Install</a> &nbsp; <a href="#features">Features</a> &nbsp; <a href="CHANGELOG.md">Changelog</a></h3>
 
-Works with game build **1.0.2.1** (Xbox Series) and [ViceHook](https://github.com/0x000NULL/vicehook). Tested with ViceHook 0.32.0.
-Story mode only.
+<p align="center"><img src="docs/pics/menu.jpg" alt="The main menu in the game" width="100%"></p>
+
+<p align="center"><img src="docs/pics/menu-pages.png" alt="Six pages of the menu: Player, Weapons, Vehicle, Fun, Teleport and Visuals" width="100%"></p>
+
+## What it can do
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/pics/zombie-survival.jpg" alt="Zombie City Survival"><br><b>Zombie City Survival</b><br>Wave after wave in the zombie city. Earn points, buy guns on the street.</td>
+<td width="50%" valign="top"><img src="docs/pics/ufo.jpg" alt="Fly a UFO"><br><b>Fly a UFO</b><br>A beam that lifts cars and people, and it is fast.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/pics/portal-gun.jpg" alt="Portal Gun"><br><b>Portal Gun</b><br>One blue, one purple. Walls, floors and ceilings, and you keep your speed.</td>
+<td width="50%" valign="top"><img src="docs/pics/mod-shop.jpg" alt="Mod Shop anywhere"><br><b>Mod Shop anywhere</b><br>See each part on your car as you scroll.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/pics/zombie-city.jpg" alt="Zombie City"><br><b>Zombie City</b><br>The city the game keeps for itself. Go there any time.</td>
+<td width="50%" valign="top"><img src="docs/pics/reveal-map.jpg" alt="Reveal Map"><br><b>Reveal Map</b><br>Before and after.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/pics/flamethrower.jpg" alt="Crazy guns"><br><b>Crazy guns</b><br>Flamethrower, lightning gun, gravity gun and more.</td>
+<td width="50%" valign="top"><img src="docs/pics/drone.jpg" alt="Drone"><br><b>Drone</b><br>Fly it with the controller.</td>
+</tr>
+</table>
+
+Also in there: Zombie World, the Skybase, jetpack, tornado, 1,424 animations, 327 vehicles, My Garage with your saved cars in 3D, stance and drifting, radio on foot, and Unlock Everything. The [full list](#features) is below.
 
 ## Install
 
 1. Download **Install nocat menu.cmd** from the [latest release](https://github.com/VisaHolder/nocat.menu/releases/latest). GitHub may show the name with dots instead of spaces.
 2. Close the game and your launcher, then double-click the file.
 3. Choose your launcher and press **Install**. If it is not in the list, press **Choose a folder**.
-4. Start the game as always. Hold **RB** (R1) and press **D-pad up**, or press the key the installer names at the end, **F4** in most launchers.
+4. Start the game. Hold **RB** (R1) and press **D-pad up**, or press **F4**.
 
-It gets the menu from this page, checks it, and brings ViceHook along. Your mods folder is copied to `nocat backup` first. Your saves are not, so back those up yourself.
+Works with game build **1.0.2.1** (Xbox Series), story mode only. Tested with ViceHook 0.32.0. The file gets the menu from this page, checks it and brings [ViceHook](https://github.com/0x000NULL/vicehook) along. Your mods folder is copied to `nocat backup` first. Your saves are not, so back those up yourself.
 
-- **Update:** run the same file again. Your settings stay. Do this too if a launcher update took the menu out.
-- **Remove:** run it again, choose your launcher and press **Remove**. Your menu settings are kept in `nocat backup`.
-- **Game version:** 1.0.2.1. The installer warns you if it finds another one.
-- **Windows may ask if you really want to open it.** The file isn't signed by a company, so Windows doesn't know who made it. It is a script: you can open it in Notepad and read it first. If you'd rather not run it, or Windows blocks it, use the zip below.
+**Update or remove:** run the same file again. Your settings stay.
+
+**Windows may ask if you really want to open it.** The file isn't signed by a company, so Windows doesn't know who made it. It is a script: you can open it in Notepad and read it first. If you'd rather not run it, use the zip.
+
+**Watch out for fakes:** there are many. Get this menu only from github.com/VisaHolder/nocat.menu, and Americas Launcher only from github.com/isaac-btw/AmericasLauncher.
+
+<details>
+<summary><b>Which launchers work</b></summary>
 
 | Launcher | |
 |---|---|
@@ -36,11 +60,11 @@ It gets the menu from this page, checks it, and brings ViceHook along. Your mods
 | Other Larp versions, Vodka Continued, Vodka-RDNA, VIctory, Bogdy's VIctory, ReVIctory, Ocean Drive, Darner, FoxHound, MiniXS | Can be installed, not tried by us |
 | SHADDER, Coroq, Suspect, Kovak | Not supported |
 
-Launchers you installed with [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) are found too.
+Launchers you installed with [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) are found too. If a launcher update took the menu out, run the installer again.
+</details>
 
-**Watch out for fakes:** there are many. Get this menu only from github.com/VisaHolder/nocat.menu, and Americas Launcher only from github.com/isaac-btw/AmericasLauncher.
-
-### By hand, with the zip
+<details>
+<summary><b>Install by hand, with the zip</b></summary>
 
 1. Install [ViceHook](https://github.com/0x000NULL/vicehook/releases).
 2. Download the zip from [Releases](https://github.com/VisaHolder/nocat.menu/releases/latest).
@@ -51,6 +75,7 @@ Launchers you installed with [Americas Launcher](https://github.com/isaac-btw/Am
 Updating from 0.3: copy the whole `mods` folder over the old one again, not only `nocat.asi`. The new look needs the new files in `nocat`. Your settings stay.
 
 To remove it, delete `nocat.asi` and the `nocat` folder.
+</details>
 
 ## Keys
 
@@ -68,24 +93,11 @@ To remove it, delete `nocat.asi` and the `nocat` folder.
 - **Skybase:** a lounge high over the bay with a free gun shop, a free clothes shop, a locker, an ammo crate and parachutes
 - **Quieter zombies:** they no longer talk like people
 
-## New in 0.4
-
-- **New look:** one flat panel with new icons, and the button pictures of the controller you use
-- **Fun page:** powers, guns, crazy cars, disasters, riots, game modes and pets in one place
-- **Quality of Life page:** load where you saved, a faster start, staying clean, easy looting, the minimap, controller rumble
-- **Zombie World:** the world loads again, dark, foggy and full of the dead, until you end it. You end up back where you were
-- **Zombie City:** an empty city far out over the sea that the game keeps for itself. Go there from Fun
-- **Heat page:** Clear Heat, and choose whether the police remember your clothes, your looks and your vehicle
-- **Controllers:** Xbox, PlayStation and Switch, also pads of other makes and Joy-Cons, with their own button names in the texts
-- **Flying Car and UFO:** both fly with the left stick, and there is a metal UFO
-- **Fights:** people in Street War, Riot Mode and Zombie Brawl are real enemies and fight back
-- **Cars:** Stance and Extreme Stance, Drifting, Engine Swap, Weight, Gear Length and a Dyno
-
-Everything that changed is in the [changelog](CHANGELOG.md).
+Everything else that changed is in the [changelog](CHANGELOG.md).
 
 ## Features
 
-### Only in nocat
+### Highlights
 
 - **Portal Gun:** the game's own secret portal, one blue and one purple. Floors, walls and ceilings, and you keep your speed
 - **Unlock Everything:** all 513 trading cards, treasures, guns, clothes, skills, the map and the collection, at once or one by one
@@ -102,52 +114,70 @@ Everything that changed is in the [changelog](CHANGELOG.md).
 - **Radio on foot:** the game's stations through earbuds, with the car's controls
 - **Neons:** real underglow and wheel lights in any colour, RGB, disco and police modes
 
-<p align="center"><img src="docs/pics/ufo.png" alt="The UFO by night, from below" width="80%"></p>
-<p align="center"><img src="docs/pics/portal-gun.png" alt="Two portals from the Portal Gun" width="80%"></p>
+<details>
+<summary><b>Everything else, page by page</b></summary>
 
-### Player
+**Player**
+
 God mode, never wanted, heat, health and armour, run speed, super jump, noclip, first person, cash and BuckMe, training
 levels, invisibility, grapple, super strength, an ambulance when you die, 1,424 animations
 
-### Wardrobe and models
+**Wardrobe and models**
+
 6,311 pieces for Jason and Lucia, 10,001 NPC pieces, makeup, hair, tattoos, piercings, outfits, 2,540 people and animals
 to play as, wear anyone's look
 
-### Weapons
+**Weapons**
+
 130 weapons and 130 unique variants, every part, finish and camo, loadouts, unlimited ammo with or without reloading,
 no recoil, no spread, explosive rounds, rapid fire, fast reloads, real wounds, knocking out instead of killing
 
-### Vehicle
+**Vehicle**
+
 Mod Shop that shows each part on your car as you scroll, My Garage with your saved cars turning in 3D (without window stickers), stance (height, camber, track width, rims),
 air suspension, engine swaps, weight, gear length, dyno, custom horn, repair, performance, auto drive, drift power and score, nitrous,
 jump, sirens, turn signals that follow the GPS, radio volume, manual gearbox with its buttons on screen (keyboard and controller), launch control, traction and stability control, exhaust pops and flames, tachometer
 
-### Spawner
+**Spawner**
+
 327 vehicles, trains, 2,540 people, squads of bodyguards with orders, a SWAT helicopter, a chauffeur, 1,627 items, anything by name or hash
 
-### Teleport
+**Teleport**
+
 Waypoint, undo, 1,414 named places, 1,800 collectables with the nearest one you still need, saved places, coordinates, easter eggs
 
-### World
+**World**
+
 Time, every weather type, snow that lies on the ground, stopped time, traffic and crowds, city look, waves, reveal map, no restricted areas
 
-### Fun
+**Fun**
+
 Powers, Hulk, jetpack, drone, chaos mode, pets, tsunami, flamethrower, lightning gun, abduction beam, tornado, black hole, meteor shower, earthquake, zombies, survival waves, street war, air strike, car rain, gravity gun, crazy cars, races, demolition derby,
 rolling ball, fist fights, beach landing, police chases, convoys, ramps and stunts
 
-<p align="center"><img src="docs/pics/fun.png" alt="Flamethrower, lightning gun, abduction beam and SWAT helicopter" width="100%"></p>
+**Quality of Life**
 
-### Quality of Life
 Load where you saved, faster start, no AFK camera, controller rumble, hidden weapons, looting, fishing, music that keeps playing
 
-### Visuals and camera
+**Visuals and camera**
+
 Night vision, over 90 screen effects, ESP for people, skeletons, cars and loot, crosshair, info panel, route arrows, turn-by-turn directions, field of view, photo looks and poses, camera tracks, free camera, clean recording, slow motion, no AFK camera
 
-### Builder
+**Builder**
+
 Place, turn and attach objects, cars and people from a free camera. 4,800 objects
 
-### Menu
+**Menu**
+
 Four colours, left or right side, any size, search, favourites, key bindings, presets, eleven languages, keyboard, and Xbox, PlayStation and Switch controllers
+</details>
+
+## Good to know
+
+- Rows marked **EXP** are experiments and may do nothing.
+- A few clothes only fit another body, and the menu says so.
+- About half of the easter eggs have no known chapter yet.
+- Found a bug? [Open an issue](https://github.com/VisaHolder/nocat.menu/issues).
 
 ## Build
 
@@ -158,13 +188,6 @@ pacman -S mingw-w64-x86_64-gcc
 ```
 
 Then run `build.bat`, or `sh build.sh` in the MSYS2 MinGW64 terminal. The result is in `build/release`.
-
-## Good to know
-
-- Rows marked **EXP** are experiments and may do nothing.
-- A few clothes only fit another body, and the menu says so.
-- About half of the easter eggs have no known chapter yet.
-- Found a bug? [Open an issue](https://github.com/VisaHolder/nocat.menu/issues).
 
 ## Credits
 
